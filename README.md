@@ -9,6 +9,10 @@
   <sub>A self-hosted web console for AI coding agents (Claude Code or a local model), plus a plain-markdown folder of flows, agents and skills that tells them how you work.</sub>
 </p>
 
+<p align="center">
+  <sub>Based on <a href="https://github.com/RinDig/icm-architect">RinDig/icm-architect</a>, which turns a folder structure into an agent's architecture.</sub>
+</p>
+
 ---
 
 ## What it is
@@ -92,6 +96,10 @@ python3 -I _tools/scan-public.py .         # before publishing: is anything pers
 ```
 
 Repo rules: commits in English as `type(scope): summary`, with no attribution to any AI; code, comments and tests in English, interface text in Spanish; the interface follows Apple's Human Interface Guidelines; no network dependencies at run time (third-party code goes inside `_web/static/vendor/` with its licence and a `SOURCE.md`).
+
+## Credits
+
+AI Console is based on [RinDig/icm-architect](https://github.com/RinDig/icm-architect) (MIT) and the Interpretable Context Methodology behind it (Van Clief and McDermott, [arXiv:2603.16021](https://arxiv.org/abs/2603.16021)): the workspace is a folder structure where each stage of a flow has its own `CONTEXT.md` contract. The link and path checker in `_tools/vendor-icm/` is copied unmodified from that repo, with its licence.
 
 ## Licence
 
