@@ -15,7 +15,8 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = Path(os.environ.get("AICONSOLE_HOME") or Path(__file__).resolve().parent.parent).resolve()  # the owner's folder
+PRODUCT = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get("AICONSOLE_HOME") or PRODUCT).resolve()  # the owner's folder (the product itself unless it is kept apart)
 FAILS = []
 
 
@@ -174,6 +175,15 @@ def check_web():
 
 
 def main():
+    if ROOT != PRODUCT:  # the owner's folder: its own files only; the product is checked in its own repo
+        check_entry()
+        check_projects()
+        check_banned()
+        r = run(str(PRODUCT / "_tools" / "scan-secrets.py"), str(ROOT))
+        (ok if r.returncode == 0 else fail)("no secrets" + ("" if r.returncode == 0 else "\n" + r.stdout))
+        check_git()
+        print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
+        return 1 if FAILS else 0
     check_links()
     check_entry()
     skills = check_skills()
@@ -181,7 +191,7 @@ def main():
     check_flows()
     check_projects()
     check_banned()
-    r = run("_tools/scan-secrets.py", str(ROOT))
+    r = run(str(PRODUCT / "_tools" / "scan-secrets.py"), str(ROOT))
     (ok if r.returncode == 0 else fail)("no secrets" + ("" if r.returncode == 0 else "\n" + r.stdout))
     check_web()
     check_git()
