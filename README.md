@@ -5,92 +5,94 @@
 <h1 align="center">AI Console</h1>
 
 <p align="center">
-  Trabaja con tu IA desde cualquier dispositivo, y enséñale cómo trabajas tú.<br>
+  Work with your AI from any device, and teach it how you work.<br>
   <sub>A self-hosted web console for AI coding agents (Claude Code or a local model), plus a plain-markdown folder of flows, agents and skills that tells them how you work.</sub>
 </p>
 
 ---
 
-## Qué es
+## What it is
 
-Dos cosas que funcionan juntas:
+Two things that work together:
 
-1. **Una consola web.** Abres sesiones de tu IA (Claude Code o un modelo local) en el navegador, también desde el móvil, y siguen vivas cuando cierras la pestaña.
-2. **Una carpeta que le enseña a trabajar como tú.** Flujos (cómo se hace una tarea de código, con parada de aprobación y de comprensión), agentes (planificador, implementador, verificador…), skills, asistentes y un mapa de lo que vas aprendiendo. Son archivos `markdown`: sirven a cualquier IA que lea archivos.
+1. **A web console.** You open sessions of your AI (Claude Code or a local model) in the browser, on your phone too, and they keep running when you close the tab.
+2. **A folder that teaches the AI to work like you.** Flows (how a code task is done, with a stop for your approval and one to check you understood), agents (planner, implementer, verifier…), skills, assistants and a map of what you are learning. They are `markdown` files, so any AI that reads files can use them.
 
-Sin dependencias que instalar: el servidor es Python estándar y la interfaz, JavaScript sin paso de compilación.
+Nothing to install: the server is standard-library Python and the interface is plain JavaScript with no build step.
 
-## Qué puedes hacer
+> The interface and the bundled flows, agents and docs are written in Spanish. The code, comments, tests and commit messages are in English.
 
-- **Consolas persistentes.** Cada una es una sesión de `tmux`; la retomas desde otro navegador o dispositivo. En el móvil hay una fila de teclas (Esc, Tab, Ctrl, flechas) y un aviso de «te espera» cuando la IA te pregunta algo.
-- **Aisladas por defecto.** Cada consola corre dentro de `bwrap` y solo ve su proyecto, tu carpeta de trabajo en solo lectura y su cuenta. No ve tu `~/.ssh`, otros proyectos ni los secretos del portal.
-- **Varias cuentas y motores.** Claude Code o un modelo local compatible con la API de OpenAI (LM Studio, Ollama…). Cada ventana puede llevar una etiqueta de 3 letras y un color para distinguir la cuenta.
-- **Proyectos desde la web.** Asistente para crear uno de cero, usar una carpeta o clonar una URL, y abrir una consola dentro.
-- **Tareas programadas** que lanzan una consola sin supervisión y te dejan los archivos para revisar.
-- **Notificaciones push** cuando una consola acaba o necesita una respuesta.
-- **Editor de la carpeta de trabajo**, con sincronización por Git y propuestas que la IA deja para que tú las apliques.
-- **Conocimiento.** Un mapa de conceptos con su deuda («esto lo hizo la IA y aún no lo entiendes») y repasos, para que acelerar no signifique perder el control.
-- **Acceso:** usuario, contraseña y código TOTP, o passkey. Tema claro, oscuro o automático.
+## What you can do
 
-## Cómo encaja
+- **Persistent consoles.** Each one is a `tmux` session; pick it up from another browser or device. On a phone there is a key row (Esc, Tab, Ctrl, arrows) and a "waiting for you" flag when the AI asks you something.
+- **Isolated by default.** Each console runs inside `bwrap` and only sees its project, your work folder read-only, and its own account. It cannot see your `~/.ssh`, other projects or the portal's secrets.
+- **Several accounts and engines.** Claude Code, or a local model behind an OpenAI-compatible API (LM Studio, Ollama…). Each window can show a 3-letter tag and a colour so you can tell accounts apart.
+- **Projects from the web.** A wizard to start from scratch, use an existing folder or clone a URL, and open a console inside it.
+- **Scheduled tasks** that start an unattended console and leave the files for you to review.
+- **Push notifications** when a console finishes or needs an answer.
+- **A folder editor**, with Git sync and proposals the AI leaves for you to apply.
+- **Knowledge.** A map of concepts with its debt ("the AI did this and you don't understand it yet") and reviews, so going faster does not mean losing control.
+- **Sign-in:** username, password and TOTP code, or a passkey. Light, dark or automatic theme.
+
+## How it fits together
 
 ```
-   tu móvil / navegador                       tu equipo (con tmux, bwrap y tu IA)
-   ────────────────────                       ─────────────────────────────────
-          HTTPS                                 ┌───────────────────────────┐
-   ┌──────────────┐   enlace firmado (HMAC)     │  ejecutor (runner)        │
-   │   portal     │ ◄────────────────────────── │  consolas · cuentas ·     │
-   │ login + web  │   lo abre el ejecutor        │  sandbox · tus archivos   │
-   └──────────────┘                             └───────────────────────────┘
+   your phone / browser                        your machine (with tmux, bwrap and your AI)
+   ────────────────────                        ───────────────────────────────────────────
+          HTTPS                                  ┌───────────────────────────┐
+   ┌──────────────┐   signed link (HMAC)         │  runner                   │
+   │    portal    │ ◄──────────────────────────  │  consoles · accounts ·    │
+   │ login + page │   opened by the runner       │  sandbox · your files     │
+   └──────────────┘                              └───────────────────────────┘
 ```
 
-- **Un solo equipo:** `--role both` (por defecto) y entras por `localhost`.
-- **Portal y ejecutor separados:** el portal (login y página) puede estar en un servidor expuesto; el ejecutor, en casa, **se conecta él** y no abre ningún puerto. El portal solo puede pedir una lista cerrada de operaciones, nunca «ejecuta esto».
+- **One machine:** `--role both` (the default), and you sign in through `localhost`.
+- **Portal and runner apart:** the portal (login and page) can live on an exposed server; the runner, at home, **connects out to it** and opens no port. The portal can only ask for a closed list of operations, never "run this".
 
-## Empezar (un equipo)
+## Getting started (one machine)
 
-Necesitas Python 3.11+, `tmux`, `bubblewrap` y la IA que quieras usar (`claude`, o un servidor local).
+You need Python 3.11+, `tmux`, `bubblewrap` and the AI you want to use (`claude`, or a local server).
 
 ```sh
 git clone https://github.com/javilatte/ai-console.git && cd ai-console
-python3 -I _tools/portal-user.py add <usuario>   # tecleas tú la contraseña y escaneas el TOTP
-python3 -I _web/server.py                         # http://127.0.0.1:4747/
+python3 -I _tools/portal-user.py add <username>   # you type the password and scan the TOTP
+python3 -I _web/server.py                          # http://127.0.0.1:4747/
 ```
 
-Para tener portal y ejecutor separados, con Cloudflare o Tailscale, sigue `_sync/despliegue.md`. El modelo de amenazas y lo que queda sin proteger están en `_web/CONTEXT.md` y `_meta/seguridad.md`.
+To run the portal and the runner apart, behind Cloudflare or over Tailscale, follow `_sync/despliegue.md`. The threat model and what is left unprotected are in `_web/CONTEXT.md` and `_meta/seguridad.md`.
 
-## Dos carpetas
+## Two folders
 
-AI Console es el producto. **Lo tuyo** (memoria, proyectos, ajustes y secretos) va en otra carpeta que le indicas:
+AI Console is the product. **Your own things** (memory, projects, settings and secrets) live in another folder that you point it to:
 
 ```sh
-AICONSOLE_HOME=~/mi-carpeta python3 -I _web/server.py
+AICONSOLE_HOME=~/my-folder python3 -I _web/server.py
 ```
 
-Si tienes un archivo con el mismo nombre que uno de serie (un asistente, un agente, una skill, una plantilla), manda el tuyo. Dentro de una consola, tu carpeta es `/optimia` y el producto `/aiconsole`, los dos de solo lectura. Sin la variable, ambas son esta misma carpeta.
+If you have a file with the same name as a default one (an assistant, an agent, a skill, a template), yours wins. Inside a console, your folder is `/optimia` and the product is `/aiconsole`, both read-only. Without the variable, both are this same folder.
 
-## Qué hay en el repo
+## What is in the repo
 
-| Carpeta | Qué contiene |
+| Folder | What it holds |
 |---|---|
-| `_web/` | La consola: servidor, enlace portal↔ejecutor, sandbox, consolas, interfaz y sus tests |
-| `flujos/`, `agentes/`, `asistentes/` | Cómo se trabaja: el camino de una tarea, los roles, los guiones de las consolas |
-| `skills/`, `comandos/` | Skills en formato Agent Skills y comandos (parte de terceros, con su licencia) |
-| `aprendizaje/` | El protocolo de aprendizaje y la estructura del mapa de conceptos |
-| `memoria/` | Valores de serie de cómo se trabaja; los tuyos van en tu carpeta |
-| `_tools/` | Scripts sin dependencias: comprobaciones, sincronización, usuarios, escáner de secretos |
-| `_sync/`, `_meta/` | Plantillas de despliegue y documentos de diseño, seguridad y sincronización |
+| `_web/` | The console: server, portal↔runner link, sandbox, consoles, interface and its tests |
+| `flujos/`, `agentes/`, `asistentes/` | How work is done: the path of a task, the roles, the scripts that open the consoles |
+| `skills/`, `comandos/` | Skills in the Agent Skills format and commands (partly third-party, with their licences) |
+| `aprendizaje/` | The learning protocol and the structure of the concept map |
+| `memoria/` | Default values for how work is done; yours go in your own folder |
+| `_tools/` | Dependency-free scripts: checks, sync, users, secret scanner |
+| `_sync/`, `_meta/` | Deployment templates and design, security and sync documents |
 
-## Desarrollo
+## Development
 
 ```sh
-python3 -I _tools/check.py                 # estructura, enlaces, skills, secretos y todos los tests
-cd _web && python3 -m unittest discover    # solo los tests de la web
-python3 -I _tools/scan-public.py .         # antes de publicar: ¿hay algo personal?
+python3 -I _tools/check.py                 # structure, links, skills, secrets and all tests
+cd _web && python3 -m unittest discover    # the web tests only
+python3 -I _tools/scan-public.py .         # before publishing: is anything personal left?
 ```
 
-Reglas del repo: commits en inglés con el formato `tipo(ámbito): resumen`, sin atribución a ninguna IA; código, comentarios y tests en inglés, y texto de la interfaz en español; la interfaz sigue las Human Interface Guidelines de Apple; nada de dependencias de red en tiempo de ejecución (lo de terceros va dentro de `_web/static/vendor/` con su licencia y `SOURCE.md`).
+Repo rules: commits in English as `type(scope): summary`, with no attribution to any AI; code, comments and tests in English, interface text in Spanish; the interface follows Apple's Human Interface Guidelines; no network dependencies at run time (third-party code goes inside `_web/static/vendor/` with its licence and a `SOURCE.md`).
 
-## Licencia
+## Licence
 
-[MIT](LICENSE). Las skills, agentes y recursos de terceros conservan sus licencias (ver cada `LICENSE` y `SOURCE.md`).
+[MIT](LICENSE). Third-party skills, agents and resources keep their own licences (see each `LICENSE` and `SOURCE.md`).
