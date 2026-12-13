@@ -12,7 +12,7 @@ flock -n 9 || { echo "sync: another run is in progress"; exit 0; }
 command -v git >/dev/null || { echo "sync: git not found"; exit 1; }
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "sync: not a git repository"; exit 1; }
 
-if ! timeout 120 AICONSOLE_HOME="$PWD" python3 -I "$TOOLS/scan-secrets.py" >/dev/null; then
+if ! AICONSOLE_HOME="$PWD" timeout 120 python3 -I "$TOOLS/scan-secrets.py" >/dev/null; then
   echo "sync: stopped, possible secret found (run: python3 -I _tools/scan-secrets.py)"; exit 1
 fi
 
