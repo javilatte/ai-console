@@ -1,0 +1,11 @@
+# Copy to _local/sandbox.toml (per computer, never synced).
+# The tools a project needs (node, JDK, Android SDK, cargo, go, python) are found and mounted on their own.
+# This file is only for what is not found automatically, or to turn something off.
+# "ro" cannot be changed from inside; "rw" can. Folders with secrets (your home, ~/.ssh, ~/.npmrc,
+# ~/Android/keys, the portal data...) are always refused.
+[proyectos.my-app]
+ro = []                 # extra folders, e.g. ["~/tools/flutter"]
+rw = []
+path = []               # extra PATH entries inside, e.g. ["~/tools/flutter/bin"]
+# herramientas = false  # mount no tools at all
+# sin = ["node"]        # skip one of: node, java, rust, go, python

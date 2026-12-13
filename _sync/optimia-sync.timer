@@ -1,0 +1,10 @@
+[Unit]
+Description=Optimia: sync every 15 minutes and at boot
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

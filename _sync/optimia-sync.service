@@ -1,0 +1,9 @@
+[Unit]
+Description=Optimia: sync the workspace with its remote
+
+[Service]
+Type=oneshot
+ExecStart=%h/Documents/Optimia/_tools/sync.sh
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=300

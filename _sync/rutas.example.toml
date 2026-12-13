@@ -1,0 +1,7 @@
+# Copy to _local/rutas.toml. This file is per computer and is never synced.
+# Where each project's repository is on THIS computer.
+[rutas]
+my-app = "~/Documents/GitHub/my-app"
+faradia = "~/Documents/GitHub/optimia"
+my-api = "~/Documents/GitHub/my-api"
+my-site = "pendiente"

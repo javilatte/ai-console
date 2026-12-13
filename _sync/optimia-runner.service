@@ -1,0 +1,19 @@
+# RUNNER on runner-host: owns Optimia, the repositories, the Claude accounts and the sandboxed consoles.
+# It connects OUT to the portal and opens no port. Copy to ~/.config/systemd/user/ and adjust the address.
+#   systemctl --user daemon-reload && systemctl --user enable --now optimia-runner.service
+# Needs: tmux, bwrap, claude, and the key file (python3 -I _tools/runner-key.py, then copy it to portal-host yourself).
+# Keep it running without a login session:  loginctl enable-linger $USER
+[Unit]
+Description=AI Console runner (consoles and files)
+After=network-online.target tailscaled.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -u %h/Documents/Optimia/_web/server.py --role runner --portal 100.64.0.10:4749
+# Only the runner itself is stopped on restart: the tmux server with the consoles keeps running
+KillMode=process
+NoNewPrivileges=yes
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
