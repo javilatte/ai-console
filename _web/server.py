@@ -544,6 +544,10 @@ PROPOSAL_REFUSED = {"_propuestas", "_local", ".claude", ".git"}
 # following a hostile repo, and what lands in instructions or tool config steers every later console.
 DATA_PREFIXES = ("aprendizaje/", "documentos/", "proyectos/")
 MAX_PROPOSAL_FILES = 100
+# A task's evidence may include screenshots: images are accepted only there, small, and only if they really start like one.
+EVIDENCE_IMAGE_RE = re.compile(r"^proyectos/[a-z0-9][a-z0-9-]*/tareas/[A-Za-z0-9][A-Za-z0-9._-]*/evidencia/[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|webp)$")
+MAX_EVIDENCE_IMAGE = 5_000_000
+IMAGE_MAGIC = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
 
 
 def proposal_sensitive(rel):
@@ -576,7 +580,7 @@ def _proposal_paths(base):
     return sorted(found)
 
 
-def _read_without_links(base, rel):
+def _read_without_links(base, rel, limit=None):
     """The bytes of base/rel, opened one step at a time so no step can be a link, as a regular file within MAX_FILE.
     Checking and reading are the same act: a console swapping the file in between gains nothing."""
     fds = []
@@ -589,9 +593,10 @@ def _read_without_links(base, rel):
         st = os.fstat(fds[-1])
         if not stat.S_ISREG(st.st_mode):
             raise ApiError(400, "no es un archivo normal (¿enlace?)")
-        if st.st_size > MAX_FILE:
+        limit = limit or MAX_FILE
+        if st.st_size > limit:
             raise ApiError(413, "demasiado grande")
-        chunks, left = [], MAX_FILE + 1
+        chunks, left = [], limit + 1
         while left > 0:
             chunk = os.read(fds[-1], min(65536, left))
             if not chunk:
@@ -599,7 +604,7 @@ def _read_without_links(base, rel):
             chunks.append(chunk)
             left -= len(chunk)
         data = b"".join(chunks)
-        if len(data) > MAX_FILE:
+        if len(data) > limit:
             raise ApiError(413, "demasiado grande")
         return data
     except OSError:
@@ -630,12 +635,18 @@ def proposal_files(name):
             dest = resolve(rel, must_exist=False)
             if rel.split("/")[0] in PROPOSAL_REFUSED:
                 raise ApiError(403, "esa ruta no se puede cambiar desde una propuesta")
-            if not (dest.suffix in EDIT_SUFFIXES or dest.name in EDIT_NAMES) or is_third_party(dest) or rel in GENERATED:
+            image = bool(EVIDENCE_IMAGE_RE.match(rel))
+            if not (image or dest.suffix in EDIT_SUFFIXES or dest.name in EDIT_NAMES) or is_third_party(dest) or rel in GENERATED:
                 raise ApiError(403, "ese archivo es de solo lectura aquí")
             if dest.exists() and not dest.is_file():
                 raise ApiError(409, "el destino no es un archivo")
-            data = _read_without_links(base, rel)
-            data.decode("utf-8")
+            data = _read_without_links(base, rel, MAX_EVIDENCE_IMAGE if image else None)
+            if image:
+                ext = dest.suffix.lower()
+                if not data.startswith(IMAGE_MAGIC[ext]) or (ext == ".webp" and data[8:12] != b"WEBP"):
+                    raise ApiError(422, "no es una imagen válida")
+            else:
+                data.decode("utf-8")
             item["_data"] = data
             item["sha"] = sha(data)
             item["status"] = "nuevo" if not dest.exists() else ("igual" if dest.read_bytes() == data else "cambia")
@@ -674,12 +685,14 @@ def proposals_list():
     return {"sets": sets, "notes": notes[:50]}
 
 
-def proposal_apply(name, digest):
-    files = proposal_files(name)
-    bad = [f"{f['path']}: {f['error']}" for f in files if f["error"]]
-    if bad or not files:
+def proposal_apply(name, digest, skip=False):
+    """Writes the whole set. With `skip`, files that cannot be applied are left out (and go with the set when it is removed)."""
+    every = proposal_files(name)
+    bad = [f"{f['path']}: {f['error']}" for f in every if f["error"]]
+    files = [f for f in every if not f["error"]] if skip else every
+    if (bad and not skip) or not files:
         raise ApiError(422, "no se puede aplicar: " + ("; ".join(bad) if bad else "la propuesta está vacía"))
-    if not isinstance(digest, str) or digest != proposal_digest(files):
+    if not isinstance(digest, str) or digest != proposal_digest(every):
         raise ApiError(409, "la propuesta ha cambiado desde que la abriste; vuelve a revisarla")
     base = proposal_dir(name)
     staged = []
@@ -922,7 +935,7 @@ def editor_route(method, path, q, body):
         if route == ("POST", "/api/documents/remove"):
             return 200, document_remove(body)
         if route == ("POST", "/api/proposals/apply"):
-            return 200, proposal_apply(body.get("name"), body.get("digest"))
+            return 200, proposal_apply(body.get("name"), body.get("digest"), body.get("skip") is True)
         if route == ("POST", "/api/proposals/discard"):
             return 200, proposal_discard(body.get("name"))
         if route == ("POST", "/api/lock"):

@@ -27,7 +27,7 @@ function drawProposals() {
     for (const f of set.files) {
       const li = el('li');
       const label = f.error ? 'no se puede: ' + f.error : STATUS[f.status] || f.status;
-      li.append(el('span', 'chip' + (f.error ? ' bad' : f.sensitive ? ' warn' : ''), label), el('span', null, f.path));
+      li.append(el('span', 'chip' + (f.error ? ' bad' : f.sensitive ? ' warn' : ''), label), el('span', 'path', f.path));
       if (f.sensitive && !f.error) li.append(el('span', 'dim', ' · cambia reglas o instrucciones'));
       li.onclick = async () => {
         $('dlg-props').close();
@@ -36,15 +36,17 @@ function drawProposals() {
       };
       list.append(li);
     }
-    const blocked = set.files.some((f) => f.error) || !set.files.length;
-    const apply = el('button', 'primary', 'Aplicar');
-    apply.disabled = blocked;
+    const refused = set.files.filter((f) => f.error);
+    const usable = set.files.filter((f) => !f.error);
+    const apply = el('button', 'primary', refused.length ? `Aplicar ${usable.length} y dejar ${refused.length} fuera` : 'Aplicar');
+    apply.disabled = !usable.length;
     apply.onclick = async () => {
-      const changing = set.files.filter((f) => f.status !== 'igual').map((f) => (f.sensitive ? '⚠ ' : '') + f.path).join('\n');
+      const changing = usable.filter((f) => f.status !== 'igual').map((f) => (f.sensitive ? '⚠ ' : '') + f.path).join('\n');
+      const left = refused.length ? `\n\nNo se aplicarán y se borrarán con la propuesta (${refused.length}):\n${refused.slice(0, 8).map((f) => f.path.split('/').pop()).join('\n')}${refused.length > 8 ? '\n…' : ''}` : '';
       const warn = set.files.some((f) => f.sensitive && f.status !== 'igual') ? '\n\n⚠ = cambia reglas o instrucciones que seguirán todas las consolas. Ábrelo antes (pulsa el archivo) y léelo.' : '';
-      if (!confirm(`Se escribirán estos archivos en Optimia:\n\n${changing}${warn}\n\n¿Aplicar?`)) return;
+      if (!confirm(`Se escribirán estos archivos en Optimia:\n\n${changing}${warn}${left}\n\n¿Aplicar?`)) return;
       try {
-        await api('/api/proposals/apply', { name: set.name, digest: set.digest });
+        await api('/api/proposals/apply', { name: set.name, digest: set.digest, skip: refused.length > 0 });
         await finishProposal();
       } catch (e) {
         $('props-err').textContent = e.message;

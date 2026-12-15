@@ -471,6 +471,42 @@ class EditorTest(unittest.TestCase):
         _, d = self.call("GET", "/api/search?q=abcd")
         self.assertEqual(d["hits"] if "hits" in d else d.get("results", []), [])
 
+    def test_evidence_images_are_accepted_only_there_and_only_if_real(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 50
+        base = self.root / "_propuestas" / "con-capturas"
+        ok = base / "proyectos" / "demo" / "tareas" / "t1" / "evidencia"
+        ok.mkdir(parents=True)
+        (ok / "claro.png").write_bytes(png)
+        (ok / "falsa.png").write_bytes(b"<script>")
+        (ok / "nota.txt").write_text("ok\n")
+        (base / "memoria").mkdir()
+        (base / "memoria" / "logo.png").write_bytes(png)  # an image outside the evidence folder
+        self.addCleanup(lambda: shutil.rmtree(base, ignore_errors=True))
+        s, r = self.call("GET", "/api/proposals")
+        files = {f["path"]: f for f in [x for x in r["sets"] if x["name"] == "con-capturas"][0]["files"]}
+        self.assertEqual(files["proyectos/demo/tareas/t1/evidencia/claro.png"]["status"], "nuevo")
+        self.assertEqual(files["proyectos/demo/tareas/t1/evidencia/falsa.png"]["error"], "no es una imagen válida")
+        self.assertIn("solo lectura", files["memoria/logo.png"]["error"])
+        digest = self.digest("con-capturas")
+        s, r = self.call("POST", "/api/proposals/apply", {"name": "con-capturas", "digest": digest})
+        self.assertEqual(s, 422)  # without skip, one refused file blocks the set
+        s, r = self.call("POST", "/api/proposals/apply", {"name": "con-capturas", "digest": digest, "skip": True})
+        self.assertEqual(s, 200, r)
+        written = self.root / "proyectos" / "demo" / "tareas" / "t1" / "evidencia"
+        self.assertEqual((written / "claro.png").read_bytes(), png)
+        self.assertEqual((written / "nota.txt").read_text(), "ok\n")
+        self.assertFalse((written / "falsa.png").exists())
+        self.assertFalse((self.root / "memoria" / "logo.png").exists())
+        self.addCleanup(lambda: shutil.rmtree(self.root / "proyectos" / "demo", ignore_errors=True))
+
+    def test_skipping_still_needs_the_digest_and_something_to_write(self):
+        self.make_proposal("solo-malo", {"proyectos/x/a.bin": "x"})
+        self.addCleanup(lambda: shutil.rmtree(self.root / "_propuestas" / "solo-malo", ignore_errors=True))
+        s, r = self.call("POST", "/api/proposals/apply", {"name": "solo-malo", "digest": self.digest("solo-malo"), "skip": True})
+        self.assertEqual(s, 422)
+        s, r = self.call("POST", "/api/proposals/apply", {"name": "solo-malo", "digest": "no", "skip": True})
+        self.assertIn(s, (409, 422))
+
     def test_one_odd_proposal_does_not_hide_the_rest(self):
         self.make_proposal("buena", {"memoria/ok.md": "x\n"})
         bad = self.root / "_propuestas" / "rara"

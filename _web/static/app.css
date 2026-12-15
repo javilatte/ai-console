@@ -157,7 +157,9 @@ dialog label { display: block; margin-top: 0.6rem; }
 .prop { padding: 10px 0 4px; border-top: 1px solid var(--line); }
 .prop h3 { margin: 0 0 6px; font-size: 15px; }
 .prop-files { list-style: none; margin: 0 0 8px; padding: 0; font-size: 13.5px; }
-.prop-files li { display: flex; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; overflow: hidden; }
+.prop-files li { display: block; padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+.prop-files li .chip { display: inline-block; margin-right: 8px; max-width: 100%; white-space: normal; vertical-align: middle; }
+.prop-files li .path { vertical-align: middle; }
 .prop-files li:hover { color: var(--accent); }
 .chip { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--code); color: var(--dim); white-space: nowrap; }
 .chip.warn { background: color-mix(in srgb, #d99a00 22%, transparent); color: #b07a00; }
