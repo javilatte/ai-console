@@ -293,6 +293,8 @@ function setConsActions(open) {
   $('btn-cons-close').hidden = !open;
   $('btn-cons-files').hidden = !open;
   $('cons-menu-sep').hidden = !open;
+  $('btn-cons-deploy').hidden = true;
+  if (open && cons.project) showDeploy(cons.project);
 }
 function closeConsMenu() {
   $('cons-menu').hidden = true;

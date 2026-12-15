@@ -110,6 +110,7 @@
         <div id="cons-menu" class="pop" role="menu" hidden>
           <button role="menuitem" id="btn-cons-new" type="button">Nueva consola</button>
           <button role="menuitem" id="btn-cons-files" type="button" hidden>Ver archivos del proyecto</button>
+          <button role="menuitem" id="btn-cons-deploy" type="button" hidden>Publicar en el servidor…</button>
           <hr id="cons-menu-sep" hidden>
           <button role="menuitem" id="btn-cons-close" class="danger-text" type="button" hidden>Cerrar esta consola…</button>
         </div>
@@ -202,6 +203,17 @@
     <p class="hint">Claude trabaja solo, sin preguntas: puede buscar en la web, ejecutar comandos dentro del aislamiento y crear cualquier archivo (documentos, HTML, imágenes, datos…). Solo puede escribir en la carpeta de entrega. Si no hay nadie para contestar, lo deja a medias.</p>
     <div class="row"><button class="primary" value="save">Guardar</button><button class="ghost" value="cancel">Cancelar</button></div>
     <p id="s-err" class="err"></p>
+  </form>
+</dialog>
+
+<dialog id="dlg-deploy">
+  <form method="dialog" id="form-deploy">
+    <h2 id="d-title">Publicar</h2>
+    <p class="hint" id="d-status">Mirando qué cambiaría…</p>
+    <ul id="d-list" class="plain"></ul>
+    <p class="hint" id="d-bust" hidden></p>
+    <div class="row"><button type="button" class="primary" id="d-go" hidden>Publicar</button><button class="ghost" value="cancel">Cerrar</button></div>
+    <p id="d-err" class="err"></p>
   </form>
 </dialog>
 
@@ -340,6 +352,7 @@
 <script src="consoles.js"></script>
 <script src="knowledge.js"></script>
 <script src="login.js"></script>
+<script src="deploy.js"></script>
 <script src="badge.js"></script>
 <script src="notifications.js"></script>
 <script src="schedules.js"></script>

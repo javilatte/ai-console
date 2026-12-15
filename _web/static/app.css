@@ -374,3 +374,5 @@ body.fixed-grid #term { position: relative; inset: auto; margin: 6px 0 6px 6px; 
 .swatch[data-c="gray"] { background: #636366; }
 .idt-preview { color: var(--dim); margin: 10px 0 14px; }
 .idt-preview .idtag { cursor: default; font-size: 13px; height: 28px; padding: 0 12px 0 13px; vertical-align: middle; }
+ul.plain { margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow: auto; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+ul.plain li { padding: 2px 0; word-break: break-all; }

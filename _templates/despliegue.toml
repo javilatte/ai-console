@@ -1,0 +1,7 @@
+# Copy to _local/despliegue.toml (per computer, never synced). The web cannot edit this file.
+# One section per project that may be published from the console menu ("Publicar en el servidor…").
+[my-site]
+origen = "site"                      # folder inside the project's repository that is uploaded
+destino = "deploy@server.example:"   # user@host:path (the whole of it comes from here)
+clave = "~/.ssh/my_deploy_key"       # a key that can only run rsync, never open a login
+cache_bust = ["assets/site.css", "assets/site.js"]   # optional: bump ?v= in the HTML before uploading

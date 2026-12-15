@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auth  # noqa: E402
 import consoles  # noqa: E402
+import deploy  # noqa: E402
 import layers  # noqa: E402
 import projects  # noqa: E402
 import push as push_mod  # noqa: E402
@@ -771,6 +772,13 @@ def schedules_route(method, path, q, body):
     raise ApiError(404, "unknown route")
 
 
+def deploy_call(fn, *args):
+    try:
+        return fn(ROOT, *args)
+    except (deploy.DeployError, projects.ProjectError) as e:
+        raise ApiError(e.status, e.message)
+
+
 def editor_route(method, path, q, body):
     """The routes that read and change the workspace. Runs where the workspace is: here, or on the runner."""
     route = (method, path)
@@ -793,6 +801,8 @@ def editor_route(method, path, q, body):
             return 200, documents_list(q.get("proyecto", ""))
         if route == ("GET", "/api/proposals"):
             return 200, proposals_list()
+        if route == ("GET", "/api/deploy"):
+            return 200, deploy_call(deploy.preview, q.get("slug", ""))
         if route == ("GET", "/api/knowledge"):
             return 200, knowledge()
         if route == ("GET", "/api/git/status"):
@@ -811,6 +821,8 @@ def editor_route(method, path, q, body):
             return 201, create_file(body.get("path"), body.get("content") or "")
         if route == ("POST", "/api/delete"):
             return 200, delete_file(body.get("path"))
+        if route == ("POST", "/api/deploy"):
+            return 200, deploy_call(deploy.publish, body.get("slug", ""), body.get("digest"))
         if route == ("POST", "/api/project"):
             return 201, make_project(body)
         if route == ("POST", "/api/documents/upload"):
@@ -1140,6 +1152,8 @@ class Handler(BaseHTTPRequestHandler):
             args = (method, url.path, q, body if method != "GET" else {})
             # portal role: the editor works on the runner's copy of the workspace (one single copy)
             status, data = remote.api(*args) if remote else editor_call(*args)
+            if method == "POST" and url.path == "/api/deploy":
+                portal.audit.write("deploy", session["user"], self._ip(), project=str(body.get("slug", ""))[:64], status=status)
             return self._send(status, data)
             raise ApiError(404, "unknown route")
         except ApiError as e:

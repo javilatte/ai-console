@@ -31,6 +31,7 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import deploy as deploy_mod
 import sandbox as sandbox_mod
 
 ID_RE = re.compile(r"^[a-f0-9]{12}$")
@@ -248,7 +249,7 @@ class Consoles:
                 except (OSError, ValueError, sandbox_mod.SandboxError):
                     tools[slug] = {"found": [], "missing": []}
         engines = [{"id": k, "label": v[0]} for k, v in self.engines.items() if k != LOGIN_ENGINE and (k != "local" or self._local_settings())]
-        return {"projects": sorted(projects), "tools": tools, "engines": engines, "accounts": self.accounts(), "models": MODELS}
+        return {"projects": sorted(projects), "tools": tools, "engines": engines, "accounts": self.accounts(), "models": MODELS, "deploy": deploy_mod.slugs(self.root)}
 
     # -- accounts (a Claude login lives in its own folder; the owner types it inside a console)
     def accounts(self):
