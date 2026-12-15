@@ -5,7 +5,7 @@ The owner writes, by hand and per computer, which projects may be published and 
 
     [jagoan-site]
     origen = "site"                              # folder inside the repository that is uploaded
-    destino = "deploy@server.example:"           # user@host:path, the whole of it comes from this file
+    destino = "deploy@example.com:"           # user@host:path, the whole of it comes from this file
     clave = "~/.ssh/jagoan_deploy"               # a key that can only run rsync, never a login
     cache_bust = ["assets/site.css", "assets/site.js"]   # optional: bump ?v= in the HTML before uploading
 

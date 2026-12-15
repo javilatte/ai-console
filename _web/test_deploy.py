@@ -49,7 +49,7 @@ class Deploy(unittest.TestCase):
         self.tmp.cleanup()
 
     def write_config(self, **over):
-        c = {"origen": "site", "destino": "deploy@server.example:", "clave": str(self.key), "cache_bust": ["assets/site.css", "assets/site.js"], **over}
+        c = {"origen": "site", "destino": "deploy@example.com:", "clave": str(self.key), "cache_bust": ["assets/site.css", "assets/site.js"], **over}
         lines = "\n".join(f"{k} = {v!r}".replace("'", '"') for k, v in c.items())
         (self.root / "_local" / "despliegue.toml").write_text(f"[web]\n{lines}\n")
 
@@ -78,7 +78,7 @@ class Deploy(unittest.TestCase):
         real = self.log.read_text().splitlines()[-1]
         self.assertNotIn("--delete", real)
         self.assertNotIn(" -n", " " + real)
-        self.assertTrue(real.endswith(f"{self.repo / 'site'}/ deploy@server.example:"))
+        self.assertTrue(real.endswith(f"{self.repo / 'site'}/ deploy@example.com:"))
         self.assertIn(f"-i {self.key}", real)
         for x in ("--exclude=*.apk", "--exclude=.env", "--exclude=.git/"):
             self.assertIn(x, real)
