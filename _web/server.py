@@ -1361,7 +1361,7 @@ def run_runner(args):
     ART_NUDGE = runner.nudge_artifacts
     if mgr:
         global SCHEDULES
-        SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=runner.emit)
+        SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=runner.emit, artifacts=ARTIFACTS, on_artifacts=runner.nudge_artifacts)
         SCHEDULES.start()
         watch.Attention(mgr, runner.emit, log=lambda m: print(m, flush=True)).start()
     print(f"AI Console runner -> portal {host}:{port}   (data: {data_dir})")
@@ -1422,7 +1422,7 @@ def main():
     if args.role != "portal" and mgr:
         global SCHEDULES
         local_push = lambda kind, title, body, url, tag="": runner_event(srv.cfg["push"], {"kind": kind, "title": title, "body": body, "url": url, "tag": tag})  # noqa: E731
-        SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=local_push)
+        SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=local_push, artifacts=ARTIFACTS, on_artifacts=lambda: ART_NUDGE and ART_NUDGE())
         SCHEDULES.start()
         watch.Attention(mgr, local_push, log=lambda m: print(m, flush=True)).start()
     if args.role == "portal":

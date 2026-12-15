@@ -62,7 +62,7 @@ function card(it) {
   const box = el('article', 'sch');
   const h = el('h3', null, it.name);
   if (!it.enabled) h.append(el('span', 'off', 'en pausa'));
-  box.append(h, el('p', 'when', `${it.time} · ${daysLabel(it.days)}${it.project ? ' · ' + it.project : ''} · ${it.keep ? 'guarda ' + it.keep + ' d' : 'guarda siempre'}`));
+  box.append(h, el('p', 'when', `${it.time} · ${daysLabel(it.days)}${it.project ? ' · ' + it.project : ''} · ${it.keep ? 'guarda ' + it.keep + ' d' : 'guarda siempre'}${it.artifact ? ' · republica «' + it.artifact + '»' : ''}`));
   if (it.running) box.append(el('p', 'res run', 'En marcha ahora. Míralo en Consolas.'));
   else if (it.last && it.last.status === 'ok') box.append(el('p', 'res ok', `Último informe: ${it.last.date} ${it.last.at}`));
   else if (it.last && it.last.status === 'error') box.append(el('p', 'res error', `Falló el ${it.last.date}: ${it.last.note}`));
@@ -182,8 +182,17 @@ function openForm(it) {
     $('s-account').replaceChildren(...o.accounts.map((a) => new Option((a.label || a.name) + (a.logged_in ? '' : ' (sin sesión)'), a.name)));
     if (it) { $('s-project').value = it.project; $('s-account').value = it.account; }
   }).catch((e) => { $('s-err').textContent = e.message; });
+  // only artifacts that are published and marked to be republished by themselves can be a target
+  $('s-art').replaceChildren(new Option('Ninguno', ''));
+  $('s-art-hint').hidden = true;
+  api('/api/artifacts').then((r) => {
+    for (const a of r.items.filter((x) => x.auto && x.published || (it && x.slug === it.artifact))) $('s-art').add(new Option(`${a.title || a.slug} (${a.visibility === 'publico' ? 'público' : a.visibility === 'login' ? 'con login' : 'enlace privado'})`, a.slug));
+    $('s-art').value = it && it.artifact ? it.artifact : '';
+    $('s-art-hint').hidden = !$('s-art').value;
+  }).catch(() => { /* artifacts are optional: the form still works */ });
   $('dlg-sched').showModal();
 }
+$('s-art').onchange = () => { $('s-art-hint').hidden = !$('s-art').value; };
 
 $('btn-sched-new').onclick = () => openForm(null);
 $('btn-menu4').onclick = () => document.body.classList.toggle('menu');
@@ -194,7 +203,7 @@ $('form-sched').addEventListener('submit', async (ev) => {
   const days = [...$('s-days').querySelectorAll('input')].filter((b) => b.checked).map((b) => Number(b.value));
   const it = sched.editing;
   try {
-    await api('/api/schedules', { id: it ? it.id : undefined, name: $('s-name').value, prompt: $('s-prompt').value, time: $('s-time').value, days, project: $('s-project').value, account: $('s-account').value || 'default', model: it ? it.model : '', pdf: $('s-pdf').checked, keep: Number($('s-keep').value), enabled: it ? it.enabled : true });
+    await api('/api/schedules', { id: it ? it.id : undefined, name: $('s-name').value, prompt: $('s-prompt').value, time: $('s-time').value, days, project: $('s-project').value, account: $('s-account').value || 'default', model: it ? it.model : '', pdf: $('s-pdf').checked, artifact: $('s-art').value, keep: Number($('s-keep').value), enabled: it ? it.enabled : true });
     $('dlg-sched').close();
     loadSchedules();
   } catch (e) {

@@ -230,5 +230,100 @@ class Pdf(Base):
         self.assertTrue((self.root / "out.pdf").read_bytes().startswith(b"%PDF"))
 
 
+class Republishing(Base):
+    def setUp(self):
+        super().setUp()
+        import artifacts as art
+        (self.root / "_local").mkdir(exist_ok=True)
+        self.store = art.Artifacts(self.root)
+        self.told = []
+        self.s = schedules.Schedules(self.root, self.mgr, log=lambda m: None, now=lambda: self.clock[0], artifacts=self.store, on_artifacts=lambda: self.told.append(1))
+        src = self.root / "src"
+        src.mkdir()
+        (src / "index.html").write_text("<h1>v1</h1>")
+        self.src = src
+        self.store.create("diario", "Diario", "publico", auto=True)
+        self.store.add_version("diario", src, publish=True)
+        self.sent = []
+        self.s.emit = lambda *a: self.sent.append(a)
+
+    def run_once(self, page=None):
+        it = self.s.save({**BODY, "artifact": "diario"})
+        self.clock[0] = at("2026-12-07", "07:00")
+        self.s.tick()
+        out = self.root / "_propuestas" / "programadas" / it["id"] / "2026-12-07"
+        (out / "a.txt").write_text("x")
+        if page:
+            (out / "artifact").mkdir()
+            for name, text in page.items():
+                (out / "artifact" / name).write_text(text)
+        (out / "listo.txt").write_text("")
+        for f in out.rglob("*"):
+            os.utime(f, (time.time() - 60,) * 2)
+        self.s.tick()
+        return self.s.listing()["items"][0]["last"]
+
+    def test_a_run_replaces_the_published_page_and_tells_the_portal(self):
+        last = self.run_once({"index.html": "<h1>v2</h1>"})
+        self.assertEqual(last["status"], "ok")
+        self.assertIn("versión 2", last["note"])
+        self.assertIn("es público", last["note"])
+        r = self.store.get("diario")
+        self.assertEqual((r["published"], len(r["versions"])), (2, 2))
+        self.assertEqual(self.told, [1])
+        self.assertIn("republicado", self.sent[-1][2])
+
+    def test_the_task_asks_for_the_page_in_its_own_folder(self):
+        self.s.save({**BODY, "artifact": "diario"})
+        self.clock[0] = at("2026-12-07", "07:00")
+        self.s.tick()
+        self.assertIn("/artifact/", self.mgr.created[0]["prompt"])
+        self.assertIn("asistentes/artifact.md", self.mgr.created[0]["prompt"])
+
+    def test_a_refused_page_keeps_the_published_version(self):
+        last = self.run_once({"index.html": "<h1>v2</h1>", "run.sh": "rm -rf /"})  # a type that is not allowed
+        self.assertEqual(last["status"], "error")
+        self.assertIn("sigue la versión anterior", last["note"])
+        r = self.store.get("diario")
+        self.assertEqual((r["published"], len(r["versions"])), (1, 1))
+        self.assertEqual(self.told, [])
+
+    def test_no_page_means_nothing_changes(self):
+        last = self.run_once()
+        self.assertEqual(last["status"], "error")
+        self.assertEqual(self.store.get("diario")["published"], 1)
+
+    def test_only_an_artifact_marked_auto_and_published_can_be_a_target(self):
+        self.store.create("manual", "M", "login", auto=False)
+        self.store.add_version("manual", self.src, publish=True)
+        self.store.create("borrador", "B", "login", auto=True)
+        for slug in ("manual", "borrador", "no-existe"):
+            with self.assertRaises(schedules.ScheduleError, msg=slug):
+                self.s.save({**BODY, "artifact": slug})
+        with self.assertRaises(schedules.ScheduleError):
+            self.s.save({**BODY, "artifact": "../x"})
+
+    def test_unmarking_the_artifact_stops_the_republishing(self):
+        self.s.save({**BODY, "artifact": "diario"})
+        self.store.set("diario", auto=False)
+        self.clock[0] = at("2026-12-07", "07:00")
+        self.s.tick()
+        it = self.s.listing()["items"][0]
+        out = self.root / "_propuestas" / "programadas" / it["id"] / "2026-12-07"
+        (out / "artifact").mkdir()
+        (out / "artifact" / "index.html").write_text("<h1>v2</h1>")
+        (out / "listo.txt").write_text("")
+        for f in out.rglob("*"):
+            os.utime(f, (time.time() - 60,) * 2)
+        self.s.tick()
+        self.assertEqual(self.store.get("diario")["published"], 1)
+        self.assertEqual(self.s.listing()["items"][0]["last"]["status"], "error")
+
+    def test_a_previous_version_can_be_published_again(self):
+        self.run_once({"index.html": "<h1>v2</h1>"})
+        self.store.publish("diario", 1)
+        self.assertEqual(self.store.get("diario")["published"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

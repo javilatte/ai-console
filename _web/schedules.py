@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+import artifacts as artifacts_mod
+
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ID_RE = re.compile(r"^[a-f0-9]{10}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -30,6 +32,7 @@ LIMIT = 25 * 60         # a run that has not produced a report by then is given 
 CHUNK = 600_000         # the runner link carries 1 MiB per message
 REPORT = "informe.html"
 PDF = "informe.pdf"
+PAGE = "artifact"      # folder of the run where a page for an artifact is delivered
 DONE = "listo.txt"      # Claude creates it last, so the run knows every file is written
 QUIET = 120             # no marker: the run is over when no file has changed for this long
 NAME_RE = re.compile(r"^[A-Za-z0-9áéíóúñÁÉÍÓÚÑ_][A-Za-z0-9áéíóúñÁÉÍÓÚÑ _.\-]{0,99}$")
@@ -96,14 +99,21 @@ def clean(body):
     keep = body.get("keep", KEEP_DEFAULT)
     if not isinstance(keep, int) or isinstance(keep, bool) or not 0 <= keep <= 365:
         raise ScheduleError(400, "caducidad no válida (0 a 365 días)")
-    return {"keep": keep, "name": name, "prompt": prompt, "time": at, "days": sorted(set(days)), "project": project,
+    artifact = body.get("artifact") or ""
+    if artifact:
+        try:
+            artifacts_mod.check_slug(artifact)
+        except artifacts_mod.ArtifactError as e:
+            raise ScheduleError(400, e.message)
+    return {"artifact": artifact, "keep": keep, "name": name, "prompt": prompt, "time": at, "days": sorted(set(days)), "project": project,
             "account": str(body.get("account") or "default"), "model": str(body.get("model") or ""),
             "pdf": bool(body.get("pdf", True)), "enabled": bool(body.get("enabled", True))}
 
 
 class Schedules:
-    def __init__(self, root, mgr, log=print, now=time.time, chrome=None, emit=None):
+    def __init__(self, root, mgr, log=print, now=time.time, chrome=None, emit=None, artifacts=None, on_artifacts=None):
         self.root, self.mgr, self.log, self.now, self.chrome = Path(root), mgr, log, now, chrome
+        self.artifacts, self.on_artifacts = artifacts, on_artifacts or (lambda: None)  # the store a run may republish into, and what tells the portal
         self.emit = emit or (lambda *a: None)
         self.path = self.root / "_local" / "programadas.json"
         self.lock = threading.Lock()
@@ -145,6 +155,8 @@ class Schedules:
 
     def save(self, body):
         fields = clean(body)
+        if fields["artifact"]:
+            self._check_target(fields["artifact"])
         with self.lock:
             items = self._load()
             sid = body.get("id")
@@ -162,6 +174,17 @@ class Schedules:
                 it["last"] = {"date": today, "at": "", "status": "wait", "note": ""}  # its time already passed today: first run is the next day
             self._save(items)
         return it
+
+    def _check_target(self, slug):
+        """A schedule may only point at an artifact that exists, is published and was marked to be republished by itself."""
+        try:
+            r = self.artifacts.get(slug) if self.artifacts else None
+        except artifacts_mod.ArtifactError as e:
+            raise ScheduleError(404, e.message)
+        if r is None:
+            raise ScheduleError(409, "los artifacts no están disponibles en este equipo")
+        if not r["auto"] or not r["published"]:
+            raise ScheduleError(409, "ese artifact no está publicado o no está marcado para republicarse solo")
 
     def delete(self, sid):
         with self.lock:
@@ -222,6 +245,10 @@ class Schedules:
                 "usa Bash y lo que haya en el equipo o lo que puedas instalar en tu carpeta temporal. Nombres de archivo simples, sin barras.\n")
         if it.get("pdf"):
             text += f"Entrega además {out}/{REPORT}: un único HTML autocontenido (CSS dentro, sin scripts ni recursos externos, pensado para A4 con @page y márgenes, fuentes del sistema); se convertirá solo en PDF.\n"
+        if it.get("artifact"):
+            text += (f"Entrega además una página web en la carpeta {out}/{PAGE}/ (con su index.html) que sustituirá a la que ya está publicada en el artifact «{it['artifact']}»: "
+                     "sigue las reglas de {optimia}/asistentes/artifact.md (estática, rutas relativas, nada externo) y no incluyas datos privados, porque puede ser pública. "
+                     "Si no puedes hacerla bien, no crees la carpeta: así se conserva la versión publicada.\n")
         text += f"Cuando todos los archivos estén escritos, crea el último {out}/{DONE} (vacío) y termina con la palabra «Hecho»."
         return text
 
@@ -231,6 +258,10 @@ class Schedules:
         out.mkdir(parents=True, exist_ok=True)
         for old in (REPORT, PDF):
             (out / old).unlink(missing_ok=True)
+        if (out / PAGE).is_symlink():
+            (out / PAGE).unlink()
+        else:
+            shutil.rmtree(out / PAGE, ignore_errors=True)  # a page left by an earlier run today must not be republished as this run's
         try:
             cid = self.mgr.create(it["project"], "claude", f"⏰ {it['name']}", it["account"], it["model"], 120, 32, "", "", prompt=self._prompt(it, date), unattended=True)
         except Exception as e:  # a console error must not stop the scheduler
@@ -251,7 +282,7 @@ class Schedules:
                     self._save(items)
                     name = it["name"]
                     break
-        said = {"ok": "Tarea lista: ya puedes ver los archivos", "error": f"Tarea fallida: {note}", "skipped": f"Tarea saltada: {note}"}.get(status)
+        said = {"ok": f"Tarea lista: {note}" if note else "Tarea lista: ya puedes ver los archivos", "error": f"Tarea fallida: {note}", "skipped": f"Tarea saltada: {note}"}.get(status)
         if name and said:
             self.emit("tasks", name, said, "/?open=sched", f"task-{sid}")
 
@@ -264,7 +295,7 @@ class Schedules:
     def _poll(self):
         for sid, run in list(self.running.items()):
             out = self._out(sid, run["date"])
-            files = [p for p in out.iterdir() if p.is_file() and not p.is_symlink()] if out.is_dir() else []
+            files = [p for p in out.rglob("*") if p.is_file() and not p.is_symlink()] if out.is_dir() else []
             newest = max((p.stat().st_mtime for p in files), default=0)
             marker = (out / DONE).is_file()
             age = self.now() - run["started"]
@@ -282,6 +313,8 @@ class Schedules:
                         status, note = "error", e.message
                 elif it and it.get("pdf"):
                     status, note = "error", "no entregó el informe.html para el PDF"
+                if status == "ok" and it and it.get("artifact"):
+                    status, note = self._republish(it, out)
                 self._finish(sid, run["date"], status, note)
                 self._close(run["cid"])
                 self.log(f"schedule {sid}: {status} {note}")
@@ -290,6 +323,23 @@ class Schedules:
                     self.running.pop(sid, None)
                 self._finish(sid, run["date"], "error", "no entregó nada a tiempo")
                 self._close(run["cid"])
+
+    def _republish(self, it, out):
+        """Puts the page a run delivered in the artifact it points at. Returns (status, note); a refusal leaves the
+        published version exactly as it was."""
+        page = out / PAGE
+        if not page.is_dir() or page.is_symlink():
+            return "error", f"no entregó la carpeta {PAGE}/: el artifact «{it['artifact']}» sigue como estaba"
+        try:
+            n = self.artifacts.republish(it["artifact"], page, source=f"programada {it['id']}")
+        except artifacts_mod.ArtifactError as e:
+            return "error", f"no se republicó «{it['artifact']}» ({e.message}): sigue la versión anterior"
+        try:
+            self.on_artifacts()
+        except Exception as e:  # the copy reaches the portal later anyway (on connect)
+            self.log(f"artifacts: could not tell the portal: {e!r}")
+        public = " (es público)" if self.artifacts.get(it["artifact"])["visibility"] == "publico" else ""
+        return "ok", f"republicado «{it['artifact']}», versión {n}{public}"
 
     def _due(self):
         t = time.localtime(self.now())

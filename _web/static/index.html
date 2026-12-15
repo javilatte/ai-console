@@ -228,6 +228,8 @@
     <label>Cuenta de Claude<select id="s-account"></select></label>
     <label>Conservar los archivos<select id="s-keep"><option value="1">1 día</option><option value="7">7 días</option><option value="30">30 días</option><option value="0">Siempre</option></select></label>
     <label class="check"><input id="s-pdf" type="checkbox" checked> Entregar como PDF</label>
+    <label>Republicar en un artifact<select id="s-art"></select></label>
+    <p class="hint" id="s-art-hint" hidden>Cada ejecución sustituye la página publicada (si falla, se queda la anterior). Si es público, cualquiera verá el cambio.</p>
     <p class="hint">Claude trabaja solo, sin preguntas: puede buscar en la web, ejecutar comandos dentro del aislamiento y crear cualquier archivo (documentos, HTML, imágenes, datos…). Solo puede escribir en la carpeta de entrega. Si no hay nadie para contestar, lo deja a medias.</p>
     <div class="row"><button class="primary" value="save">Guardar</button><button class="ghost" value="cancel">Cancelar</button></div>
     <p id="s-err" class="err"></p>

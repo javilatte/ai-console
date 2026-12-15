@@ -80,13 +80,23 @@ function artCard(it) {
     row.append(src);
     btn('Subir versión', null, (b) => artDo('/version', { slug: it.slug, source: src.value, publish: true }, b));
   }
+  if (it.versions.length > 1) {
+    const old = el('select');
+    old.setAttribute('aria-label', 'Versión guardada');
+    for (const v of [...it.versions].reverse()) old.append(Object.assign(el('option', null, `v${v.n}${v.n === it.published ? ' (publicada)' : ''} · ${new Date(v.created * 1000).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}${v.source && v.source !== 'manual' ? ' · ' + v.source : ''}`), { value: String(v.n) }));
+    row.append(old);
+    btn('Publicar esa', null, (b) => artDo('/publish', { slug: it.slug, n: Number(old.value) }, b));
+  }
   if (it.published) btn('Despublicar', null, (b) => artDo('/unpublish', { slug: it.slug }, b));
   else if (it.versions.length) btn('Publicar la última', null, (b) => artDo('/publish', { slug: it.slug, n: last.n }, b));
   const auto = el('label', 'check');
   const cb = el('input');
   cb.type = 'checkbox';
   cb.checked = it.auto;
-  cb.onchange = () => artDo('/update', { slug: it.slug, auto: cb.checked });
+  cb.onchange = () => {
+    if (cb.checked && it.visibility === 'publico' && !confirm('Es público: lo que una programada genere se publicará sin que lo revises antes. ¿Seguro?')) return (cb.checked = false);
+    artDo('/update', { slug: it.slug, auto: cb.checked });
+  };
   auto.append(cb, ' Republicar desde programadas');
   const del = btn('Borrar', 'danger', () => {
     if (arts.sure !== it.slug) { arts.sure = it.slug; del.textContent = 'Seguro: borra todo'; return; }
