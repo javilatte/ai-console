@@ -10,9 +10,20 @@ function artUrl(it) {
   return location.origin + (it.visibility === 'enlace' ? `/artifacts/p/${it.token}/` : `/artifacts/${it.slug}/`);
 }
 
+// pages a console prepared that are waiting to be published (the same place the proposals notice lives)
+async function refreshArtBadge() {
+  let r;
+  try { r = await api('/api/artifacts'); } catch (_) { $('btn-arts').hidden = true; return; }
+  const n = r.pending.length;
+  $('btn-arts').hidden = n === 0;
+  $('btn-arts').textContent = n === 1 ? '1 página lista para publicar' : `${n} páginas listas para publicar`;
+}
+$('btn-arts').onclick = () => setMode('art');
+
 async function loadArtifacts() {
   try {
     arts.data = await api('/api/artifacts');
+    arts.data.sources.sort((a, b) => Number(arts.data.pending.includes(b)) - Number(arts.data.pending.includes(a)));  // new ones first
   } catch (e) {
     $('art-list').replaceChildren(el('p', 'err', e.message));
     $('btn-art-new').disabled = true;
@@ -76,7 +87,7 @@ function artCard(it) {
   if (arts.data.sources.length) {
     const src = el('select');
     src.setAttribute('aria-label', 'Carpeta preparada');
-    for (const s of arts.data.sources) src.append(Object.assign(el('option', null, s), { value: s }));
+    for (const s of arts.data.sources) src.append(Object.assign(el('option', null, s + (arts.data.pending.includes(s) ? ' · nueva' : '')), { value: s }));
     row.append(src);
     btn('Subir versión', null, (b) => artDo('/version', { slug: it.slug, source: src.value, publish: true }, b));
   }
@@ -113,7 +124,7 @@ function slugOf(text) {
 $('btn-art-new').onclick = () => {
   const { sources } = arts.data;
   $('a-err').textContent = sources.length ? '' : 'No hay carpetas preparadas en _propuestas/artifacts/. Pídele a Claude que prepare una.';
-  $('a-source').replaceChildren(...sources.map((s) => Object.assign(el('option', null, s), { value: s })));
+  $('a-source').replaceChildren(...sources.map((s) => Object.assign(el('option', null, s + (arts.data.pending.includes(s) ? ' · nueva' : '')), { value: s })));
   $('a-slug').value = sources[0] ? slugOf(sources[0]) : '';
   $('a-title').value = '';
   $('a-vis').value = 'login';

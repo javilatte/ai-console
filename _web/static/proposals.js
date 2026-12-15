@@ -14,6 +14,7 @@ async function refreshProposals() {
   const n = props.data.sets.length;
   $('btn-props').hidden = n === 0;
   $('btn-props').textContent = n === 1 ? '1 propuesta por revisar' : `${n} propuestas por revisar`;
+  if (typeof refreshArtBadge === 'function') refreshArtBadge();
 }
 
 function drawProposals() {

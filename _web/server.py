@@ -823,16 +823,30 @@ def art_source(name):
 
 
 def art_sources():
+    """(names of the folders a console prepared, and which of them are new or changed since they were last published)."""
     base = ROOT / "_propuestas" / "artifacts"
     if base.is_symlink() or not base.is_dir():
-        return []
-    return sorted(p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink() and artifacts_mod.PART_RE.match(p.name) and (p / artifacts_mod.INDEX).is_file())
+        return [], []
+    names = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink() and artifacts_mod.PART_RE.match(p.name) and (p / artifacts_mod.INDEX).is_file())
+    last = {}  # folder name -> when it was last turned into a version
+    for r in ARTIFACTS.list():
+        for v in r["versions"]:
+            if str(v.get("source", "")).startswith("carpeta "):
+                last[v["source"][8:]] = max(last.get(v["source"][8:], 0), v["created"])
+    pending = []
+    for n in names:
+        newest = max((f.stat().st_mtime for f in (base / n).rglob("*") if f.is_file() and not f.is_symlink()), default=0)
+        key = n[:32]  # the label kept with a version is cut at 40 characters
+        if key not in last or newest > last[key] + 1:
+            pending.append(n)
+    return names, pending
 
 
 def artifacts_route(method, path, q, body):
     try:
         if method == "GET" and path == "/api/artifacts":
-            return 200, {"items": ARTIFACTS.list(), "sources": art_sources(), "visibility": list(artifacts_mod.VISIBILITY)}
+            names, pending = art_sources()
+            return 200, {"items": ARTIFACTS.list(), "sources": names, "pending": pending, "visibility": list(artifacts_mod.VISIBILITY)}
         if method != "POST":
             raise ApiError(404, "unknown route")
         slug = body.get("slug")
@@ -841,7 +855,7 @@ def artifacts_route(method, path, q, body):
             ARTIFACTS.create(slug, body.get("title"), body.get("visibility", "login"), bool(body.get("auto")))
             if src:
                 try:
-                    ARTIFACTS.add_version(slug, src, source="manual", publish=bool(body.get("publish", True)))
+                    ARTIFACTS.add_version(slug, src, source=f"carpeta {body['source']}"[:40], publish=bool(body.get("publish", True)))
                 except artifacts_mod.ArtifactError:
                     ARTIFACTS.remove(slug)  # do not leave an empty artifact behind a refused folder
                     raise
@@ -852,7 +866,7 @@ def artifacts_route(method, path, q, body):
             out = ARTIFACTS.new_token(slug)
         elif path == "/api/artifacts/version":  # a new version from a prepared folder
             artifacts_mod.check_slug(slug)
-            ARTIFACTS.add_version(slug, art_source(body.get("source")), source="manual", publish=bool(body.get("publish", True)))
+            ARTIFACTS.add_version(slug, art_source(body.get("source")), source=f"carpeta {body.get('source')}"[:40], publish=bool(body.get("publish", True)))
             out = ARTIFACTS.get(slug)
         elif path == "/api/artifacts/publish":
             n = body.get("n")

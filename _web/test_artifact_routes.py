@@ -36,6 +36,17 @@ class Routes(unittest.TestCase):
         st, d = server.editor_call("GET", "/api/artifacts", {}, {})
         self.assertEqual((st, d["items"], d["sources"]), (200, [], ["informe"]))
 
+    def test_a_folder_is_pending_until_it_is_published_and_again_when_it_changes(self):
+        import os
+        import time
+        self.assertEqual(server.editor_call("GET", "/api/artifacts", {}, {})[1]["pending"], ["informe"])
+        self.post("", slug="informe", title="I", source="informe")
+        self.assertEqual(server.editor_call("GET", "/api/artifacts", {}, {})[1]["pending"], [])
+        page = self.root / "_propuestas" / "artifacts" / "informe" / "index.html"
+        page.write_text("<h1>nuevo</h1>")
+        os.utime(page, (time.time() + 60,) * 2)
+        self.assertEqual(server.editor_call("GET", "/api/artifacts", {}, {})[1]["pending"], ["informe"])
+
     def test_create_from_a_prepared_folder_publishes_and_tells_the_portal(self):
         st, d = self.post("", slug="informe", title="Informe", visibility="enlace", source="informe")
         self.assertEqual((st, d["published"], bool(d["token"])), (200, 1, True))

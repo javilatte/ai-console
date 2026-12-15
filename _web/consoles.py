@@ -174,9 +174,9 @@ def claude_engine(view, slug, model="", guide="", unattended=False, **_):
         argv += ["--model", model]
     if unattended:  # a scheduled run: nobody can answer a permission question; Bash is allowed because the sandbox is the boundary
         argv += ["--permission-mode", "acceptEdits", "--allowedTools", "WebSearch,WebFetch,Read,Write,Edit,Glob,Grep,Bash"]
-    opening = f"Estás en el proyecto «{slug}». Antes de nada lee {view.optimia}/AGENTS.md y {view.optimia}/proyectos/{slug}/PROYECTO.md. Habla en español. {view.optimia} es de solo lectura salvo {view.optimia}/_propuestas/: lo que el flujo deba guardar en proyectos/, aprendizaje/ o memoria/ (ficha de la tarea, conceptos de deuda, ficha del proyecto) déjalo como propuesta en {view.optimia}/_propuestas/<nombre>/<ruta final dentro de Optimia>; la web la aplica cuando el dueño la acepta." if slug else ""
+    opening = f"Estás en el proyecto «{slug}». Antes de nada lee {view.optimia}/AGENTS.md y {view.optimia}/proyectos/{slug}/PROYECTO.md. Habla en español. {view.optimia} es de solo lectura salvo {view.optimia}/_propuestas/: lo que el flujo deba guardar en proyectos/, aprendizaje/ o memoria/ (ficha de la tarea, conceptos de deuda, ficha del proyecto) déjalo como propuesta en {view.optimia}/_propuestas/<nombre>/<ruta final dentro de Optimia>; la web la aplica cuando el dueño la acepta. Puedes publicar páginas en ai.jagoan.es/artifacts: si un resultado queda mejor como página (informe, panel, resumen visual) o el dueño te lo pide, prepárala en {view.optimia}/_propuestas/artifacts/<nombre>/ siguiendo asistentes/artifact.md y dile que la publique desde la pestaña Artifacts (tú no publicas). Proponlo cuando encaje, sin insistir." if slug else ""
     if opening and shared:
-        opening += f" Lo de serie (flujos, agentes, skills, asistentes, plantillas) está en {view.product}, de solo lectura; si el dueño tiene su propia versión en {view.optimia}, manda la suya."
+        opening += f" Lo de serie (flujos, agentes, skills, asistentes, plantillas; también asistentes/artifact.md) está en {view.product}, de solo lectura; si el dueño tiene su propia versión en {view.optimia}, manda la suya."
     if guide:
         opening = f"{opening} {guide}".strip()
     if opening:
