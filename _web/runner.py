@@ -22,10 +22,11 @@ import threading
 import time
 from types import SimpleNamespace
 
+import artifacts as artifacts_mod
 import consoles as consoles_mod
 import link as link_mod
 
-OPS = {"options", "list", "create", "close", "new_account", "login_start", "login_state", "login_code", "check", "api", "attach", "detach", "ping"}
+OPS = {"options", "list", "create", "close", "new_account", "login_start", "login_state", "login_code", "art_state", "art_files", "art_read", "check", "api", "attach", "detach", "ping"}
 MAX_CHANNELS = 16
 HEARTBEAT = 15
 DEAD_AFTER = 60
@@ -78,6 +79,7 @@ class Hub:
         self.address = self.listener.getsockname()
         self.link = None
         self.on_event = None  # set by the portal: what to do with "something happened" from the runner
+        self.on_connect = None  # set by the portal: what to do each time a runner connects (it runs on its own thread)
         self.lock = threading.Lock()
         self.pending = {}
         self.channels = {}
@@ -121,6 +123,8 @@ class Hub:
             self.last_seen = time.time()
         self._drop(old)
         self.log(f"runner connected from {peer[0]}")
+        if self.on_connect:
+            threading.Thread(target=self.on_connect, daemon=True).start()
         try:
             while True:
                 msg = lk.recv()
@@ -352,11 +356,27 @@ class RemoteConsoles:
 
 
 # ------------------------------------------------------------------ runner side
+class RemoteArtifacts:
+    """What the portal reads from the runner's artifact store (the same three calls as Artifacts itself)."""
+
+    def __init__(self, hub):
+        self.hub = hub
+
+    def state(self):
+        return self.hub.request("art_state")["artifacts"]
+
+    def published_files(self, slug):
+        return self.hub.request("art_files", {"slug": slug})
+
+    def read_chunk(self, slug, n, rel, offset=0):
+        return self.hub.request("art_read", {"slug": slug, "n": n, "path": rel, "offset": offset}, timeout=120)
+
+
 class Runner:
     """Connects out to the portal and answers its requests."""
 
-    def __init__(self, mgr, editor, log=print):
-        self.mgr, self.editor, self.log = mgr, editor, log
+    def __init__(self, mgr, editor, log=print, artifacts=None):
+        self.mgr, self.editor, self.log, self.artifacts = mgr, editor, log, artifacts
         self.channels = {}
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -368,6 +388,15 @@ class Runner:
         if lk:
             try:
                 lk.send({"k": "event", "e": {"kind": kind, "title": title, "body": body, "url": url, "tag": tag}})
+            except (link_mod.LinkError, OSError):
+                pass
+
+    def nudge_artifacts(self):
+        """Tells the portal the artifacts changed so it syncs. Lost if the link is down: it syncs again on connect."""
+        lk = self.link
+        if lk:
+            try:
+                lk.send({"k": "event", "e": {"kind": "artifacts"}})
             except (link_mod.LinkError, OSError):
                 pass
 
@@ -433,6 +462,8 @@ class Runner:
         m = self.mgr
         if op == "ping":
             return {"ok": True}
+        if op.startswith("art_"):
+            return self._artifact_op(op, a)
         if m is None and op not in ("api",):
             raise consoles_mod.ConsoleError(409, "las consolas están desactivadas en el ejecutor (¿no hay bwrap?)")
         if op == "options":
@@ -466,6 +497,20 @@ class Runner:
             return {"status": status, "data": data}
         if op == "attach":
             return self._attach(a, lk)
+        raise consoles_mod.ConsoleError(400, "operación no permitida")
+
+    def _artifact_op(self, op, a):
+        if self.artifacts is None:
+            raise consoles_mod.ConsoleError(409, "los artifacts no están activados en el ejecutor")
+        try:
+            if op == "art_state":
+                return {"artifacts": self.artifacts.state()}
+            if op == "art_files":
+                return self.artifacts.published_files(str(a.get("slug", "")))
+            if op == "art_read":
+                return self.artifacts.read_chunk(str(a.get("slug", "")), a.get("n"), str(a.get("path", "")), a.get("offset", 0))
+        except artifacts_mod.ArtifactError as e:
+            raise consoles_mod.ConsoleError(e.status, e.message)
         raise consoles_mod.ConsoleError(400, "operación no permitida")
 
     # -- terminals

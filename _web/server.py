@@ -29,6 +29,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from http import HTTPStatus
@@ -37,11 +38,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import artifacts as artifacts_mod  # noqa: E402
 import auth  # noqa: E402
 import consoles  # noqa: E402
 import deploy  # noqa: E402
 import layers  # noqa: E402
 import projects  # noqa: E402
+import published as published_mod  # noqa: E402
 import push as push_mod  # noqa: E402
 import watch  # noqa: E402
 import schedules as schedules_mod  # noqa: E402
@@ -51,6 +54,7 @@ import sandbox as sandbox_mod  # noqa: E402
 PRODUCT = layers.PRODUCT  # this repo: flows, agents, skills, assistants, tools
 ROOT = layers.home()  # the owner's folder (the same folder unless AICONSOLE_HOME says otherwise)
 SCHEDULES = None  # the scheduler, set where the consoles run (see main and run_runner)
+ARTIFACTS = artifacts_mod.Artifacts(ROOT)  # the artifact store: where the workspace is (a portal never reads it)
 STATIC = Path(__file__).resolve().parent / "static"
 
 COOKIE = "optimia_session"
@@ -740,6 +744,18 @@ def project_options():
 EVENT_URL_RE = re.compile(r"^/(\?open=(cons:[a-f0-9]{12}|sched))?$")
 
 
+def sync_published(published, source, log=print):
+    """Make the portal's copy of the published artifacts equal to the source's. Errors are logged, never raised."""
+    try:
+        r = published.sync(source)
+    except Exception as e:  # the runner is away, the link dropped...: it will sync again on the next connect or nudge
+        log(f"artifacts: not synced ({e})")
+        return None
+    for slug, why in r["failed"].items():
+        log(f"artifacts: {slug} not updated: {why}")
+    return r
+
+
 def runner_event(push, e):
     """Something the runner reports (a console needs you, a task ran) becomes a push. The runner is trusted only
     as far as the link key: the text is cut and the address inside the app is checked."""
@@ -1192,7 +1208,7 @@ def make_server(host, port, portal_dir, public_host=None, behind_proxy=False, sc
     remote = consoles_manager if (mgr is not None and hasattr(mgr, "api")) else None
     contact = f"https://{public_host.split(',')[0].strip()}" if public_host else "https://localhost"
     push = push_mod.Push(portal_dir, contact, log=lambda m: print(m, flush=True))
-    srv.cfg = {"push": push, "remote": remote, "portal": auth.Portal(portal_dir, scrypt_params), "loopback": loopback, "hosts": hosts, "behind_proxy": behind_proxy, "secure": behind_proxy, "consoles": mgr}
+    srv.cfg = {"push": push, "remote": remote, "portal": auth.Portal(portal_dir, scrypt_params), "loopback": loopback, "hosts": hosts, "behind_proxy": behind_proxy, "secure": behind_proxy, "consoles": mgr, "published": published_mod.Published(portal_dir)}
     return srv
 
 
@@ -1220,7 +1236,7 @@ def run_runner(args):
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     sb = sandbox_mod.Sandbox(ROOT, data_dir, product=PRODUCT) if sandbox_mod.Sandbox.available() else None
     mgr = consoles.Consoles(ROOT, data_dir, sandbox=sb, product=PRODUCT) if (sb and consoles.Consoles.allowed(False, True, True)) else None
-    runner = runner_mod.Runner(mgr, editor_call)
+    runner = runner_mod.Runner(mgr, editor_call, artifacts=ARTIFACTS)
     if mgr:
         global SCHEDULES
         SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=runner.emit)
@@ -1272,7 +1288,13 @@ def main():
         print("There are no users yet. Create one (you type the password):  python3 -I _tools/portal-user.py add <user>")
     mgr = srv.cfg["consoles"]
     if args.role == "portal":
-        pending_hub.on_event = lambda e: runner_event(srv.cfg["push"], e)
+        import runner as runner_mod
+        remote_art = runner_mod.RemoteArtifacts(pending_hub)
+        resync = lambda: sync_published(srv.cfg["published"], remote_art, log=lambda m: print(m, flush=True))  # noqa: E731
+        pending_hub.on_event = lambda e: threading.Thread(target=resync, daemon=True).start() if isinstance(e, dict) and e.get("kind") == "artifacts" else runner_event(srv.cfg["push"], e)
+        pending_hub.on_connect = resync
+    if args.role != "portal":
+        sync_published(srv.cfg["published"], ARTIFACTS, log=lambda m: print(m, flush=True))  # one computer: the store is right here
     if args.role != "portal" and mgr:
         global SCHEDULES
         local_push = lambda kind, title, body, url, tag="": runner_event(srv.cfg["push"], {"kind": kind, "title": title, "body": body, "url": url, "tag": tag})  # noqa: E731

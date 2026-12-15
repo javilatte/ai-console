@@ -9,6 +9,7 @@ An artifact is static: no server code. Its folder is checked before it is stored
 no links, no hidden or odd names, an index.html), because it is code written by an AI and will be shown to people.
 Visibility: `publico` (anyone with the URL), `login` (needs a session) or `enlace` (a long secret in the URL).
 """
+import base64
 import json
 import os
 import re
@@ -31,6 +32,7 @@ MAX_ARTIFACTS = 100
 KEEP_VERSIONS = 10
 MAX_TITLE = 80
 INDEX = "index.html"
+CHUNK = 600_000  # the runner link carries 1 MiB per message
 
 
 class ArtifactError(Exception):
@@ -254,6 +256,37 @@ class Artifacts:
         if base not in target.parents or not target.is_file():
             raise ArtifactError(404, "ese archivo no existe")
         return target.read_bytes()
+
+    # -- what the portal that serves the artifacts may read (it asks; nothing here is pushed). Only PUBLISHED versions.
+    def state(self):
+        with self.lock:
+            return [{"slug": s, "title": r["title"], "visibility": r["visibility"], "token": r["token"], "published": r["published"], "updated": r["updated"]}
+                    for s, r in sorted(self._load().items()) if r["published"]]
+
+    def published_files(self, slug):
+        with self.lock:
+            r = self._record(self._load(), slug)
+        if not r["published"]:
+            raise ArtifactError(404, "ese artifact no está publicado")
+        return {"n": r["published"], "files": [[rel, size] for rel, size in self.files(slug, r["published"])]}
+
+    def read_chunk(self, slug, n, rel, offset=0):
+        with self.lock:
+            r = self._record(self._load(), slug)
+        if not r["published"] or n != r["published"]:
+            raise ArtifactError(409, "esa versión ya no es la publicada")
+        try:
+            offset = max(0, int(offset))
+        except (TypeError, ValueError):
+            offset = 0
+        base = (self.dir / slug / f"v{n}").resolve()
+        target = (base / str(rel)).resolve()
+        if base not in target.parents or not target.is_file():
+            raise ArtifactError(404, "ese archivo no existe")
+        with open(target, "rb") as f:
+            f.seek(offset)
+            data = f.read(CHUNK + 1)
+        return {"d": base64.b64encode(data[:CHUNK]).decode(), "eof": len(data) <= CHUNK}
 
     # -- helpers
     @staticmethod
