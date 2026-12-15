@@ -14,11 +14,14 @@ an allowed type. A failed update leaves the previous copy as it was.
 """
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import os
 import secrets
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import artifacts as art
@@ -28,10 +31,68 @@ class SyncError(Exception):
     pass
 
 
+TYPES = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+         ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+         ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon", ".pdf": "application/pdf", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf",
+         ".otf": "font/otf", ".webmanifest": "application/manifest+json"}
+SIGNED_SECONDS = 3600  # how long the address a signed-in visitor is sent to keeps working
+
+
 class Published:
     def __init__(self, portal_dir):
         self.dir = Path(portal_dir) / "artifacts"
         self.lock = threading.Lock()
+        self._key = secrets.token_bytes(32)  # per run: a restart ends every signed address, which is fine
+
+    # -- finding what to serve
+    def find_file(self, slug, rel):
+        """(path, content type) of a file of a published artifact, or None. `rel` is the URL path inside it; a folder or
+        an empty path means its index.html. Only names the store itself allows can match, and the result is checked to be
+        a regular file inside the site folder."""
+        try:
+            art.check_slug(slug)
+        except art.ArtifactError:
+            return None
+        parts = [x for x in rel.split("/")] if rel else []
+        if parts and parts[-1] == "":
+            parts[-1] = art.INDEX
+        elif not parts:
+            parts = [art.INDEX]
+        if len(parts) > art.MAX_DEPTH or not all(art.PART_RE.match(x) for x in parts):
+            return None
+        site = (self.dir / slug / "site").resolve()
+        f = (site / "/".join(parts)).resolve()
+        ctype = TYPES.get(f.suffix.lower())
+        if site not in f.parents or f.is_symlink() or not f.is_file() or not ctype:
+            return None
+        return f, ctype
+
+    def by_token(self, token):
+        """The slug whose private link this is, comparing every token in constant time, or None."""
+        if not isinstance(token, str) or len(token) < 20:
+            return None
+        found = None
+        for slug in self.slugs():
+            m = self.meta(slug)
+            if m and m.get("visibility") == "enlace" and m.get("token") and hmac.compare_digest(str(m["token"]).encode(), token.encode()):
+                found = slug
+        return found
+
+    def sign(self, slug, now=None):
+        """The address component that lets a signed-in visitor's page load its own files: `<expiry>.<mac>`."""
+        exp = int((time.time() if now is None else now) + SIGNED_SECONDS)
+        return f"{exp}.{self._mac(slug, exp)}"
+
+    def check_signature(self, slug, sig, now=None):
+        try:
+            exp_s, mac = sig.split(".", 1)
+            exp = int(exp_s)
+        except (ValueError, AttributeError):
+            return False
+        return exp > (time.time() if now is None else now) and hmac.compare_digest(self._mac(slug, exp), mac)
+
+    def _mac(self, slug, exp):
+        return hmac.new(self._key, f"{slug}\0{exp}".encode(), hashlib.sha256).hexdigest()[:32]
 
     # -- what is stored here
     def meta(self, slug):

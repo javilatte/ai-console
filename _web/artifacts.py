@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
-RESERVED = {"p", "api", "static", "new", "assets", "admin", "login"}  # /artifacts/p/<token> is the private-link route
+RESERVED = {"p", "s", "api", "static", "new", "assets", "admin", "login"}  # /artifacts/p/<token> is the private-link route, /artifacts/s/<signature> the signed one
 PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 VISIBILITY = ("publico", "login", "enlace")
 ALLOWED = {".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".csv", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".pdf", ".woff", ".woff2", ".ttf", ".otf", ".webmanifest"}

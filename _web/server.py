@@ -35,7 +35,7 @@ import tomllib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import artifacts as artifacts_mod  # noqa: E402
@@ -73,6 +73,14 @@ AI_TRAILER_RE = re.compile(r"co-authored-by|claude|anthropic|generated with|🤖
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2"}
+
+
+PAGE_CSP = "default-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+# Artifacts are pages written by an AI. `sandbox` without allow-same-origin gives each one an opaque origin: its scripts can
+# run, but cannot read this site's cookies or call its API, and cannot open forms, popups or other sites' resources.
+ARTIFACT_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+                "media-src 'self' data:; connect-src 'self'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+PDF_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"  # the browser's PDF viewer does not run inside a sandbox
 
 
 class ApiError(Exception):
@@ -887,17 +895,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, body, ctype="application/json; charset=utf-8", headers=None):
         raw = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-        self.send_header("X-Frame-Options", "DENY")
+        head = {"Content-Type": ctype, "Content-Length": str(len(raw)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": PAGE_CSP, "X-Frame-Options": "DENY"}
         if self.server.cfg["secure"]:
-            self.send_header("Strict-Transport-Security", "max-age=31536000")
-        for k, v in (headers or {}).items():
+            head["Strict-Transport-Security"] = "max-age=31536000"
+        head.update(headers or {})  # a route can replace a default, never repeat it
+        self.send_response(status)
+        for k, v in head.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
@@ -1104,6 +1108,52 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not found")
         self._send(200, f.read_bytes(), STATIC_TYPES[f.suffix])
 
+    def _artifact(self, path):
+        """Serve a published artifact: /artifacts/<slug>/..., /artifacts/p/<token>/... or /artifacts/s/<signature>/<slug>/..."""
+        pub = self.server.cfg["published"]
+        raw = unquote(path[len("/artifacts/"):])
+        if "\\" in raw or "\0" in raw or "//" in raw:
+            raise ApiError(404, "not found")
+        parts = raw.split("/")
+        slug = rel = None
+        if parts[0] == "p" and len(parts) >= 2:
+            slug, rel = pub.by_token(parts[1]), "/".join(parts[2:])
+            if slug and len(parts) == 2:
+                return self._redirect(f"/artifacts/p/{parts[1]}/")
+        elif parts[0] == "s" and len(parts) >= 3:
+            slug, rel = parts[2], "/".join(parts[3:])
+            meta = pub.meta(slug)
+            if not (meta and meta.get("visibility") == "login" and pub.check_signature(slug, parts[1])):
+                slug = None
+            elif len(parts) == 3:
+                return self._redirect(f"/artifacts/s/{parts[1]}/{slug}/")
+        elif parts[0] not in ("p", "s"):
+            slug, rel = parts[0], "/".join(parts[1:])
+            meta = pub.meta(slug)
+            vis = meta.get("visibility") if meta else None
+            if vis == "publico":
+                if len(parts) == 1:
+                    return self._redirect(f"/artifacts/{slug}/")
+            elif vis == "login":
+                if not self.server.cfg["portal"].session(self._token()):
+                    return self._redirect("/?next=" + quote(path, safe="/"))
+                return self._redirect(f"/artifacts/s/{pub.sign(slug)}/{slug}/{rel}")
+            else:
+                slug = None  # a private link never works by name
+        found = pub.find_file(slug, rel) if slug else None
+        if not found:
+            raise ApiError(404, "not found")
+        f, ctype = found
+        meta = pub.meta(slug)
+        shared = meta.get("visibility") == "publico"
+        headers = {"Content-Security-Policy": PDF_CSP if ctype == "application/pdf" else ARTIFACT_CSP, "X-Frame-Options": "SAMEORIGIN",
+                   "Access-Control-Allow-Origin": "*",  # the page's own scripts load from an opaque origin; each address is its own permission
+                   "Cache-Control": "public, max-age=60" if shared else "no-store"}
+        self._send(200, f.read_bytes(), ctype, headers)
+
+    def _redirect(self, where):
+        self._send(302, b"", "text/plain; charset=utf-8", {"Location": where})
+
     def _dispatch(self, method):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -1112,6 +1162,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method != "GET":
                     raise ApiError(405, "method not allowed")
                 self._host_ok()
+                if url.path.startswith("/artifacts/"):
+                    return self._artifact(url.path)
                 return self._static(url.path)
             self._host_ok()
             portal = self.server.cfg["portal"]

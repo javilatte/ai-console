@@ -396,6 +396,9 @@ $('btn-logout').onclick = async () => {
 
 // ---------- start ----------
 async function enter() {
+  // someone sent to the login by an artifact that needs a session goes back to it
+  const next = new URLSearchParams(location.search).get('next');
+  if (next && /^\/artifacts\/[A-Za-z0-9\/._-]*$/.test(next) && !next.includes('//')) { location.replace(next); return; }
   $('login').hidden = true;
   $('app').hidden = false;
   try {
