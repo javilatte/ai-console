@@ -27,11 +27,12 @@ async function registerWorker() {
   return notif.reg;
 }
 
-// a notification opens the app on the thing it is about: /?open=cons:<id> or /?open=sched
+// a notification opens the app on the thing it is about: /?open=cons:<id>, /?open=sched or /?open=art
 function openFromUrl(url) {
   let spec = '';
   try { spec = new URL(url, location.origin).searchParams.get('open') || ''; } catch (_) { return; }
   if (spec === 'sched') return setMode('sched');
+  if (spec === 'art') return setMode('art');
   const m = /^cons:([a-f0-9]{12})$/.exec(spec);
   if (!m) return;
   setMode('cons');

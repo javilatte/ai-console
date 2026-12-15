@@ -139,6 +139,11 @@ class Serve(unittest.TestCase):
         self.assertNotIn("sandbox", h["content-security-policy"])
         self.assertEqual(h["x-frame-options"], "DENY")
 
+    def test_the_bare_address_opens_the_app_on_the_artifacts_tab(self):
+        for p in ("/artifacts", "/artifacts/"):
+            st, h, _ = self.get(p)
+            self.assertEqual((st, h["location"]), (302, "/?open=art"))
+
     def test_only_get(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port)
         c.request("POST", "/artifacts/abierto/", body=b"{}", headers={"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"})

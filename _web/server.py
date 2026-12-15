@@ -1241,6 +1241,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method != "GET":
                     raise ApiError(405, "method not allowed")
                 self._host_ok()
+                if url.path in ("/artifacts", "/artifacts/"):
+                    return self._redirect("/?open=art")  # the list of artifacts is a tab of the app
                 if url.path.startswith("/artifacts/"):
                     return self._artifact(url.path)
                 return self._static(url.path)
