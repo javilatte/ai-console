@@ -538,7 +538,7 @@ def document_remove(body):
 
 PROPOSAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # what the scheduler leaves under _propuestas/ is its own output, not a change waiting for approval
-NOT_PROPOSALS = {"programadas"}
+NOT_PROPOSALS = {"programadas", "artifacts"}  # artifacts/<name>/ are pages waiting to be published from the Artifacts tab
 PROPOSAL_REFUSED = {"_propuestas", "_local", ".claude", ".git"}
 # Everything is a change of rules except plain data folders: a proposal is written by a console that may be
 # following a hostile repo, and what lands in instructions or tool config steers every later console.
@@ -796,6 +796,70 @@ def schedules_route(method, path, q, body):
     raise ApiError(404, "unknown route")
 
 
+ART_SOURCES = "_propuestas/artifacts"  # a console writes a page here; the owner publishes it from the Artifacts tab
+ART_NUDGE = None  # called after a change so the portal copies it (set where the store lives, see the mains)
+
+
+def art_source(name):
+    """The folder of a page a console prepared, as a path scan_folder will check; never a link, never outside _propuestas/artifacts."""
+    base = ROOT / "_propuestas" / "artifacts"
+    d = base / str(name or "")
+    if not isinstance(name, str) or not artifacts_mod.PART_RE.match(name) or d.is_symlink() or base.is_symlink() or not d.is_dir():
+        raise ApiError(404, "no encuentro esa carpeta en _propuestas/artifacts")
+    return d
+
+
+def art_sources():
+    base = ROOT / "_propuestas" / "artifacts"
+    if base.is_symlink() or not base.is_dir():
+        return []
+    return sorted(p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink() and artifacts_mod.PART_RE.match(p.name) and (p / artifacts_mod.INDEX).is_file())
+
+
+def artifacts_route(method, path, q, body):
+    try:
+        if method == "GET" and path == "/api/artifacts":
+            return 200, {"items": ARTIFACTS.list(), "sources": art_sources(), "visibility": list(artifacts_mod.VISIBILITY)}
+        if method != "POST":
+            raise ApiError(404, "unknown route")
+        slug = body.get("slug")
+        if path == "/api/artifacts":  # create, optionally with its first version from a prepared folder
+            src = art_source(body["source"]) if body.get("source") else None
+            ARTIFACTS.create(slug, body.get("title"), body.get("visibility", "login"), bool(body.get("auto")))
+            if src:
+                try:
+                    ARTIFACTS.add_version(slug, src, source="manual", publish=bool(body.get("publish", True)))
+                except artifacts_mod.ArtifactError:
+                    ARTIFACTS.remove(slug)  # do not leave an empty artifact behind a refused folder
+                    raise
+            out = ARTIFACTS.get(slug)
+        elif path == "/api/artifacts/update":
+            out = ARTIFACTS.set(slug, body.get("title"), body.get("visibility"), body.get("auto") if "auto" in body else None)
+        elif path == "/api/artifacts/token":
+            out = ARTIFACTS.new_token(slug)
+        elif path == "/api/artifacts/version":  # a new version from a prepared folder
+            artifacts_mod.check_slug(slug)
+            ARTIFACTS.add_version(slug, art_source(body.get("source")), source="manual", publish=bool(body.get("publish", True)))
+            out = ARTIFACTS.get(slug)
+        elif path == "/api/artifacts/publish":
+            n = body.get("n")
+            if not isinstance(n, int) or isinstance(n, bool):
+                raise ApiError(400, "versión no válida")
+            out = ARTIFACTS.publish(slug, n)
+        elif path == "/api/artifacts/unpublish":
+            out = ARTIFACTS.unpublish(slug)
+        elif path == "/api/artifacts/delete":
+            ARTIFACTS.remove(slug)
+            out = {"ok": True}
+        else:
+            raise ApiError(404, "unknown route")
+    except artifacts_mod.ArtifactError as e:
+        raise ApiError(e.status, e.message)
+    if ART_NUDGE:
+        ART_NUDGE()
+    return 200, out
+
+
 def deploy_call(fn, *args):
     try:
         return fn(ROOT, *args)
@@ -808,6 +872,8 @@ def editor_route(method, path, q, body):
     route = (method, path)
     if path.startswith("/api/schedules"):
         return schedules_route(method, path, q, body)
+    if path.startswith("/api/artifacts"):
+        return artifacts_route(method, path, q, body)
     if method == "GET":
         if route == ("GET", "/api/tree"):
             return 200, {"entries": list_dir(q.get("dir", ""))}
@@ -1220,6 +1286,8 @@ class Handler(BaseHTTPRequestHandler):
             args = (method, url.path, q, body if method != "GET" else {})
             # portal role: the editor works on the runner's copy of the workspace (one single copy)
             status, data = remote.api(*args) if remote else editor_call(*args)
+            if method == "POST" and url.path.startswith("/api/artifacts"):
+                portal.audit.write("artifact", session["user"], self._ip(), action=url.path.rsplit("/", 1)[-1][:16], slug=str(body.get("slug", ""))[:40], status=status)
             if method == "POST" and url.path == "/api/deploy":
                 portal.audit.write("deploy", session["user"], self._ip(), project=str(body.get("slug", ""))[:64], status=status)
             return self._send(status, data)
@@ -1289,6 +1357,8 @@ def run_runner(args):
     sb = sandbox_mod.Sandbox(ROOT, data_dir, product=PRODUCT) if sandbox_mod.Sandbox.available() else None
     mgr = consoles.Consoles(ROOT, data_dir, sandbox=sb, product=PRODUCT) if (sb and consoles.Consoles.allowed(False, True, True)) else None
     runner = runner_mod.Runner(mgr, editor_call, artifacts=ARTIFACTS)
+    global ART_NUDGE
+    ART_NUDGE = runner.nudge_artifacts
     if mgr:
         global SCHEDULES
         SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=runner.emit)
@@ -1347,6 +1417,8 @@ def main():
         pending_hub.on_connect = resync
     if args.role != "portal":
         sync_published(srv.cfg["published"], ARTIFACTS, log=lambda m: print(m, flush=True))  # one computer: the store is right here
+        global ART_NUDGE
+        ART_NUDGE = lambda: sync_published(srv.cfg["published"], ARTIFACTS, log=lambda m: print(m, flush=True))  # noqa: E731
     if args.role != "portal" and mgr:
         global SCHEDULES
         local_push = lambda kind, title, body, url, tag="": runner_event(srv.cfg["push"], {"kind": kind, "title": title, "body": body, "url": url, "tag": tag})  # noqa: E731

@@ -282,6 +282,15 @@ button, .node, summary { touch-action: manipulation; }
 #mode-cons.alert::after { content: ''; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: #d99a00; }
 #know-card button.danger { background: none; color: var(--danger); }
 
+/* ---- artifacts ---- */
+#art { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#art[hidden] { display: none; }
+#art-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; -webkit-overflow-scrolling: touch; }
+.sch .url { font-size: 13px; margin: 0 0 8px; word-break: break-all; }
+.sch .tag { display: inline-block; font-size: 12px; font-weight: 400; margin-left: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+.sch .tag.warn { color: var(--danger); border-color: var(--danger); }
+.sch select { width: auto; }
+
 /* ---- schedules ---- */
 #sched { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #sched[hidden] { display: none; }

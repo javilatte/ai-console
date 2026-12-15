@@ -410,7 +410,7 @@ async function enter() {
   }
   // back to the view you were in (a notification that opens a console decides its own view afterwards)
   const last = localStorage.getItem('mode');
-  if (['cons', 'know', 'sched'].includes(last) && typeof setMode === 'function') setMode(last);
+  if (['cons', 'know', 'sched', 'art'].includes(last) && typeof setMode === 'function') setMode(last);
 }
 
 (async function start() {

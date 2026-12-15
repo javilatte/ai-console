@@ -6,12 +6,15 @@ const cons = { project: null, list: [], active: null, term: null, fit: null, ws:
 
 function setMode(mode) {
   try { localStorage.setItem('mode', mode); } catch (_) { /* private mode */ }
-  const files = mode === 'files', consoles = mode === 'cons', know = mode === 'know', sched = mode === 'sched';
+  const files = mode === 'files', consoles = mode === 'cons', know = mode === 'know', sched = mode === 'sched', artm = mode === 'art';
   $('mode-files').classList.toggle('on', files);
   $('mode-cons').classList.toggle('on', consoles);
   $('mode-know').classList.toggle('on', know);
   $('mode-sched').classList.toggle('on', sched);
   $('sched').hidden = !sched;
+  $('art').hidden = !artm;
+  $('art-side').hidden = !artm;
+  $('mode-art').classList.toggle('on', artm);
   $('sched-side').hidden = !sched;
   if (files && typeof refreshProposals === 'function') refreshProposals();
   $('tree').hidden = !files;
@@ -29,11 +32,16 @@ function setMode(mode) {
     document.body.classList.remove('menu');
     loadSchedules();
   }
+  if (artm) {
+    document.body.classList.remove('menu');
+    loadArtifacts();
+  }
 }
 $('mode-files').onclick = () => setMode('files');
 $('mode-cons').onclick = () => setMode('cons');
 $('mode-know').onclick = () => setMode('know');
 $('mode-sched').onclick = () => setMode('sched');
+$('mode-art').onclick = () => setMode('art');
 $('btn-menu2').onclick = () => document.body.classList.toggle('menu');
 
 async function loadConsoles() {

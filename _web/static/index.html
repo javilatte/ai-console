@@ -61,6 +61,7 @@
       <button id="mode-cons" role="tab">Consolas</button>
       <button id="mode-know" role="tab">Conocimiento</button>
       <button id="mode-sched" role="tab">Programadas</button>
+      <button id="mode-art" role="tab">Artifacts</button>
     </div>
     <button id="btn-props" class="notice" type="button" hidden></button>
     <div id="repo-bar" class="notice repo" hidden><span id="repo-name"></span><span class="grow"><button id="btn-repo-del" class="small" type="button">Borrar</button><button id="btn-repo-back" class="small" type="button">Ir a Optimia</button></span></div>
@@ -69,6 +70,9 @@
     <p id="know-side" class="dim" hidden>El árbol de lo que has aprendido y lo que te falta por entender está a la derecha.</p>
     <div id="sched-side" hidden>
       <p class="dim hint">Prompts que se lanzan solos a una hora. Usan la hora del servidor: la del reloj de arriba.</p>
+    </div>
+    <div id="art-side" hidden>
+      <p class="dim hint">Páginas que Claude prepara en <code>_propuestas/artifacts/&lt;nombre&gt;/</code> y tú publicas en <code>/artifacts</code>: para todos, solo con login o con un enlace privado.</p>
     </div>
     <footer class="side-foot">
       <div class="sync-line"><span id="sync-state" class="dim"></span><button id="btn-sync" class="small" type="button">Sincronizar</button><button id="btn-remote-setup" class="small" type="button" hidden>Configurar</button></div>
@@ -157,6 +161,15 @@
     <div id="sched-off" class="banner" hidden></div>
     <section id="sched-body"><div id="clock" class="clock" aria-hidden="true"></div><div id="sched-list"></div></section>
   </main>
+  <main id="art" hidden>
+    <header class="bar">
+      <button id="btn-menu5" class="ghost only-narrow" aria-label="Menú">Menú</button>
+      <div class="crumb">Artifacts</div>
+      <div class="spacer"></div>
+      <button id="btn-art-new" class="primary">Nuevo</button>
+    </header>
+    <section id="art-body"><div id="art-list"></div></section>
+  </main>
 </div>
 
 <dialog id="dlg-view" class="wide">
@@ -186,6 +199,20 @@
     <p id="n-install" class="hint"></p>
     <div class="row"><button type="button" id="n-install-btn" hidden>Instalar</button><button class="ghost" value="close">Cerrar</button></div>
     <p id="n-err" class="err"></p>
+  </form>
+</dialog>
+
+<dialog id="dlg-art">
+  <form method="dialog" id="form-art">
+    <h2>Nuevo artifact</h2>
+    <label>Carpeta preparada<select id="a-source"></select></label>
+    <label>Nombre en la dirección<input id="a-slug" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="informe-semanal"></label>
+    <label>Título<input id="a-title" maxlength="80" autocomplete="off" placeholder="Informe semanal"></label>
+    <label>Quién puede verlo<select id="a-vis"><option value="login">Solo con login</option><option value="enlace">Quien tenga el enlace privado</option><option value="publico">Cualquiera (público)</option></select></label>
+    <label class="check"><input id="a-auto" type="checkbox"> Que una programada pueda republicarlo sola</label>
+    <p class="hint" id="a-warn" hidden>Público: cualquiera con la dirección lo verá, sin iniciar sesión.</p>
+    <div class="row"><button type="button" class="primary" id="a-go">Publicar</button><button class="ghost" value="cancel">Cancelar</button></div>
+    <p id="a-err" class="err"></p>
   </form>
 </dialog>
 
@@ -356,6 +383,7 @@
 <script src="badge.js"></script>
 <script src="notifications.js"></script>
 <script src="schedules.js"></script>
+<script src="artifacts.js"></script>
 <script src="projects.js"></script>
 <script src="proposals.js"></script>
 <script src="documents.js"></script>
