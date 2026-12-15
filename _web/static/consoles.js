@@ -374,7 +374,9 @@ $('c-account-make').onclick = async () => {
 
 function showAccount() {
   const a = cons.opts.accounts.find((x) => x.name === $('c-account').value);
-  $('c-account-hint').textContent = a && !a.logged_in ? 'Esta cuenta aún no ha iniciado sesión: Claude te lo pedirá dentro de la consola y lo tecleas tú.' : '';
+  const pending = !!(a && !a.logged_in);
+  $('c-account-hint').textContent = pending ? 'Esta cuenta aún no ha iniciado sesión. Inícialo aquí, o Claude te lo pedirá dentro de la consola.' : '';
+  $('c-account-login').hidden = !pending || $('c-engine').value !== 'claude';
 }
 
 function showEngine() {
@@ -382,6 +384,7 @@ function showEngine() {
   $('c-account-row').hidden = !claude;
   $('c-model-row').hidden = !claude;
   $('c-account-hint').hidden = !claude;
+  showAccount();
 }
 
 $('form-console').addEventListener('submit', async (ev) => {
@@ -492,10 +495,38 @@ function targetOf(token) {
   return token;
 }
 
+// A URL longer than the screen is cut into rows. tmux repaints each row on its own, so xterm does not
+// mark them as wrapped: a row filled to the last column followed by a row that starts with text is read as
+// the same line.
+const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+function urlLinks(y) {
+  const buf = cons.term.buffer.active, cols = cons.term.cols;
+  const full = (l) => l && l.getCell(cols - 1) && l.getCell(cols - 1).getChars() !== '';
+  const starts = (l) => l && l.getCell(0) && l.getCell(0).getChars() !== '';
+  const joined = (i) => { const l = buf.getLine(i); return l && i > 0 && (l.isWrapped || (full(buf.getLine(i - 1)) && starts(l))); };
+  let top = y - 1;
+  while (top > 0 && joined(top)) top--;
+  const rows = [];
+  for (let i = top; buf.getLine(i) && (i === top || joined(i)); i++) rows.push(buf.getLine(i).translateToString(false));
+  const out = [];
+  for (const m of rows.join('').matchAll(URL_RE)) {
+    const url = m[0].replace(/[.,;:)\]]+$/, '');
+    const a = m.index, b = m.index + url.length - 1;
+    const r1 = top + Math.floor(a / cols), r2 = top + Math.floor(b / cols);
+    if (y - 1 < r1 || y - 1 > r2) continue;
+    out.push({
+      range: { start: { x: (a % cols) + 1, y: r1 + 1 }, end: { x: (b % cols) + 1, y: r2 + 1 } },
+      text: url,
+      activate: () => window.open(url, '_blank', 'noopener,noreferrer'),
+    });
+  }
+  return out;
+}
+
 function findLinks(y) {
   const line = cons.term.buffer.active.getLine(y - 1);
   if (!line) return [];
-  const text = line.translateToString(true), out = [];
+  const text = line.translateToString(true), out = urlLinks(y);
   for (const m of text.matchAll(FILE_RE)) {
     const target = targetOf(m[0]);
     if (!target) continue;

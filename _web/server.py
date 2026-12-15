@@ -970,12 +970,23 @@ class Handler(BaseHTTPRequestHandler):
                 name = mgr.new_account(str(self._json_body.get("name", "")))
                 cfg["portal"].audit.write("account_created", session["user"], self._ip(), account=name)
                 return self._send(201, {"name": name})
+            if parts == ["api", "accounts", "login"] and method == "POST":
+                account = str(self._json_body.get("account", ""))
+                cid = mgr.login_start(account)
+                cfg["portal"].audit.write("account_login_started", session["user"], self._ip(), account=account[:24], console=cid)
+                return self._send(201, {"id": cid})
             if parts == ["api", "consoles", "options"] and method == "GET":
                 return self._send(200, mgr.options())
             if len(parts) == 4 and parts[1] == "consoles":
                 cid, action = parts[2], parts[3]
                 if action == "ticket" and method == "POST":
                     return self._send(200, {"ticket": mgr.issue_ticket(cid, session["user"])})
+                if action == "login" and method == "GET":
+                    return self._send(200, mgr.login_state(cid))
+                if action == "code" and method == "POST":
+                    mgr.login_code(cid, str(self._json_body.get("code", "")))  # the code itself is never written to the audit log
+                    cfg["portal"].audit.write("account_login_code_sent", session["user"], self._ip(), console=cid)
+                    return self._send(200, {"ok": True})
                 if action == "close" and method == "POST":
                     mgr.close(cid)
                     cfg["portal"].audit.write("console_closed", session["user"], self._ip(), console=cid)
@@ -1119,7 +1130,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._passkeys(method, url, session)
             if url.path.startswith("/api/push"):
                 return self._push(method, url, q, session)
-            if url.path in ("/api/consoles", "/api/accounts") or url.path.startswith("/api/consoles/"):
+            if url.path in ("/api/consoles", "/api/accounts") or url.path.startswith(("/api/consoles/", "/api/accounts/")):
                 return self._consoles(method, url, q, session)
             if route == ("POST", "/api/logout"):
                 portal.sessions.destroy(self._token())

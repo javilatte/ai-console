@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import consoles as consoles_mod
 import link as link_mod
 
-OPS = {"options", "list", "create", "close", "new_account", "check", "api", "attach", "detach", "ping"}
+OPS = {"options", "list", "create", "close", "new_account", "login_start", "login_state", "login_code", "check", "api", "attach", "detach", "ping"}
 MAX_CHANNELS = 16
 HEARTBEAT = 15
 DEAD_AFTER = 60
@@ -263,6 +263,15 @@ class RemoteConsoles:
     def new_account(self, name):
         return self._ask("new_account", {"name": name})["name"]
 
+    def login_start(self, account):
+        return self._ask("login_start", {"account": account})["id"]
+
+    def login_state(self, cid):
+        return self._ask("login_state", {"cid": cid})
+
+    def login_code(self, cid, code):
+        self._ask("login_code", {"cid": cid, "code": code})
+
     def _check(self, cid):
         if not consoles_mod.ID_RE.match(cid or ""):
             raise consoles_mod.ConsoleError(400, "id de consola no válido")
@@ -437,6 +446,13 @@ class Runner:
             return {"ok": True}
         if op == "new_account":
             return {"name": m.new_account(str(a.get("name", "")))}
+        if op == "login_start":
+            return {"id": m.login_start(str(a.get("account", "")))}
+        if op == "login_state":
+            return m.login_state(str(a.get("cid", "")))
+        if op == "login_code":
+            m.login_code(str(a.get("cid", "")), str(a.get("code", "")))
+            return {"ok": True}
         if op == "check":
             m._check(str(a.get("cid", "")))
             return {"ok": True}

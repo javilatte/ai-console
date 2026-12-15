@@ -140,6 +140,7 @@ def set_size(fd, cols, rows):
 
 # ----- the manager -----
 
+LOGIN_ENGINE = "claude-login"  # not offered in the new-console dialog: it is started by login_start
 MODELS = ["", "opus", "sonnet", "haiku"]  # "" = whatever the account uses by default
 
 
@@ -181,6 +182,16 @@ def claude_engine(view, slug, model="", guide="", unattended=False, **_):
     return argv, mounts
 
 
+def claude_login_engine(view, slug, **_):
+    """`claude auth login` and nothing else: the console that signs an account in (see Consoles.login_start)."""
+    host = shutil.which("claude")
+    if not host:
+        raise ConsoleError(409, "no encuentro `claude` en el PATH de este equipo")
+    host = os.path.realpath(host)
+    exe, mounts = ("/opt/claude/claude", [(host, "/opt/claude/claude")]) if view.sandboxed else (host, [])
+    return [exe, "auth", "login", "--claudeai"], mounts
+
+
 def local_engine(view, slug, path="", local=None, **_):
     """The local model (tools/ia.py chat). Runs the same inside the sandbox or on this computer."""
     if not local:
@@ -190,7 +201,9 @@ def local_engine(view, slug, path="", local=None, **_):
     return argv, [], local
 
 
-ENGINES = {"claude": ("Claude Code", claude_engine), "local": ("Modelo local", local_engine)}
+ENGINES = {"claude": ("Claude Code", claude_engine), "local": ("Modelo local", local_engine), LOGIN_ENGINE: ("Iniciar sesión", claude_login_engine)}
+LOGIN_URL_RE = re.compile(r"https://(?:claude\.ai|claude\.com|console\.anthropic\.com|platform\.claude\.com)/[^\s\x00-\x1f\x7f]+")
+LOGIN_CODE_RE = re.compile(r"^[A-Za-z0-9_#.~=+/-]{8,400}$")  # what an authorization code looks like: nothing a shell or tmux could read as more
 ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 
 
@@ -234,7 +247,7 @@ class Consoles:
                     tools[slug] = self.sandbox.tools_for(slug, path)
                 except (OSError, ValueError, sandbox_mod.SandboxError):
                     tools[slug] = {"found": [], "missing": []}
-        engines = [{"id": k, "label": v[0]} for k, v in self.engines.items() if k != "local" or self._local_settings()]
+        engines = [{"id": k, "label": v[0]} for k, v in self.engines.items() if k != LOGIN_ENGINE and (k != "local" or self._local_settings())]
         return {"projects": sorted(projects), "tools": tools, "engines": engines, "accounts": self.accounts(), "models": MODELS}
 
     # -- accounts (a Claude login lives in its own folder; the owner types it inside a console)
@@ -258,6 +271,43 @@ class Consoles:
             raise ConsoleError(409, "esa cuenta ya existe")
         (self.accounts_dir / name).mkdir(parents=True, mode=0o700)
         return name
+
+    # -- signing an account in from the web: a hidden console runs `claude auth login`; its screen is read
+    # (joined lines, so a long URL comes whole) and the code the owner pastes is typed into it. The code is
+    # never logged or stored here.
+    def login_start(self, account):
+        accounts = {a["name"]: a for a in self.accounts()}
+        if account not in accounts:
+            raise ConsoleError(400, "cuenta desconocida")
+        if account == sandbox_mod.HOST_LOGIN:
+            raise ConsoleError(409, "«Este equipo» usa el inicio de sesión del propio equipo: se inicia allí")
+        for c in self.list():  # one login at a time per account
+            if c.get("engine") == LOGIN_ENGINE and c.get("account") == account:
+                self.close(c["id"])
+        return self.create("", LOGIN_ENGINE, title=f"Iniciar sesión · {account}"[:60], account=account, cols=200, rows=24)
+
+    def _login_console(self, cid):
+        self._check(cid)
+        if self._meta().get(cid, {}).get("engine") != LOGIN_ENGINE:
+            raise ConsoleError(400, "esa consola no es un inicio de sesión")
+
+    def login_state(self, cid):
+        self._login_console(cid)
+        meta = self._meta()[cid]
+        r = self._tmux("capture-pane", "-p", "-J", "-t", self._name(cid))
+        screen = r.stdout
+        m = LOGIN_URL_RE.search(screen)
+        done = bool(next((a["logged_in"] for a in self.accounts() if a["name"] == meta.get("account")), False))
+        dead = self._tmux("list-panes", "-t", self._name(cid), "-F", "#{pane_dead}").stdout.strip() == "1"
+        return {"url": m.group(0) if m else "", "logged_in": done, "ended": dead, "failed": dead and not done}
+
+    def login_code(self, cid, code):
+        self._login_console(cid)
+        code = (code or "").strip()
+        if not LOGIN_CODE_RE.match(code):
+            raise ConsoleError(400, "ese código no tiene el formato esperado: cópialo entero, sin espacios")
+        self._tmux("send-keys", "-t", self._name(cid), "-l", "--", code, check=True)
+        self._tmux("send-keys", "-t", self._name(cid), "Enter", check=True)
 
     def _local_settings(self):
         cfg = self.root / "_local" / "motores.toml"

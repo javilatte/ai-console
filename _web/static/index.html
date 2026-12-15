@@ -205,6 +205,18 @@
   </form>
 </dialog>
 
+<dialog id="dlg-login">
+  <form method="dialog" id="form-login">
+    <h2>Iniciar sesión en Claude</h2>
+    <p class="hint" id="l-status">Preparando…</p>
+    <div class="row" id="l-link" hidden><a id="l-open" class="button primary" target="_blank" rel="noopener noreferrer">Abrir en el navegador</a><button type="button" class="ghost" id="l-copy">Copiar enlace</button></div>
+    <p class="hint" id="l-url" hidden></p>
+    <label id="l-code-row" hidden>Código que te da la página<input id="l-code" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="400" placeholder="Pégalo aquí"></label>
+    <div class="row"><button type="button" class="primary" id="l-send" hidden>Enviar código</button><button class="ghost" value="cancel">Cerrar</button></div>
+    <p id="l-err" class="err"></p>
+  </form>
+</dialog>
+
 <dialog id="dlg-console">
   <form method="dialog" id="form-console">
     <h2>Nueva consola</h2>
@@ -214,6 +226,7 @@
     <label id="c-account-row">Cuenta de Claude<select id="c-account"></select></label>
     <div class="row" id="c-account-new" hidden><input id="c-account-name" placeholder="nombre-de-la-cuenta" autocomplete="off" spellcheck="false" maxlength="24"><button type="button" class="ghost" id="c-account-make">Crear cuenta</button></div>
     <p class="hint" id="c-account-hint"></p>
+    <div class="row" id="c-account-login" hidden><button type="button" class="ghost" id="c-login">Iniciar sesión aquí</button></div>
     <label id="c-model-row">Modelo<select id="c-model"></select></label>
     <label>Nombre (opcional)<input id="c-title" autocomplete="off" maxlength="60"></label>
     <div class="row"><button class="primary" value="create">Abrir</button><button class="ghost" value="cancel">Cancelar</button></div>
@@ -326,6 +339,7 @@
 <script src="app.js"></script>
 <script src="consoles.js"></script>
 <script src="knowledge.js"></script>
+<script src="login.js"></script>
 <script src="badge.js"></script>
 <script src="notifications.js"></script>
 <script src="schedules.js"></script>

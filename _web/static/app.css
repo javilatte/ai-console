@@ -16,6 +16,8 @@ button { border: 0; border-radius: 10px; padding: 7px 14px; background: var(--co
 button:active { transform: scale(.97); }
 button:disabled { opacity: .4; cursor: default; transform: none; }
 button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+a.button { display: inline-block; border-radius: 10px; padding: 7px 14px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+#l-url { word-break: break-all; user-select: all; font-family: ui-monospace, monospace; font-size: 0.78rem; }
 button.ghost { background: transparent; color: var(--accent); }
 button.small { padding: 2px 8px; }
 input { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--bg); width: 100%; }

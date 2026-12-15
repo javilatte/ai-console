@@ -87,7 +87,10 @@ class Live(unittest.TestCase):
             cls.openings.append(o.get("guide", ""))
             return ["bash", "-c", script], []
 
-        engines = {"demo": ("Demo", lambda view, slug, **o: (["bash", "-c", script], [])), "claude": ("Claude", fake_claude)}
+        cls.login_url = "https://claude.ai/oauth/authorize?code=true&state=" + "a" * 260  # longer than the screen: it wraps
+        login_script = f"echo 'If the browser did not open, visit:'; echo '{cls.login_url}'; echo -n 'Paste code here > '; read c; echo; echo GOT:$c; sleep 60"
+        engines = {"demo": ("Demo", lambda view, slug, **o: (["bash", "-c", script], [])), "claude": ("Claude", fake_claude),
+                   consoles.LOGIN_ENGINE: ("Login", lambda view, slug, **o: (["bash", "-c", login_script], []))}
         mgr = cls.local_mgr = consoles.Consoles(cls.root, base / "portal", engines, ["tmux", "-L", cls.socket, "-f", "/dev/null"])
         cls.srv = cls.start_server(base, mgr)
         cls.port = cls.srv.server_address[1]
@@ -334,6 +337,39 @@ class Live(unittest.TestCase):
         acc = {a["name"]: a["logged_in"] for a in self.api("GET", "/api/consoles/options")[1]["accounts"]}
         self.assertTrue(acc["casa"])
         self.assertNotIn("SECRET", json.dumps(self.api("GET", "/api/consoles/options")[1]))
+
+    def test_login_shows_the_whole_link_and_types_the_code(self):
+        s, d = self.api("POST", "/api/accounts/login", {"account": "default"})
+        self.assertEqual(s, 201, d)
+        cid = d["id"]
+        self.addCleanup(lambda: self.api("POST", f"/api/consoles/{cid}/close", {}))
+        state = {}
+        for _ in range(40):
+            state = self.api("GET", f"/api/consoles/{cid}/login")[1]
+            if state.get("url"):
+                break
+            time.sleep(0.15)
+        self.assertEqual(state["url"], self.login_url)  # one piece, although the screen cut it into rows
+        self.assertFalse(state["logged_in"])
+        for bad in ("", "short", "abc def ghi jkl", "x;kill-server;y12345", "$(reboot)12345"):
+            self.assertEqual(self.api("POST", f"/api/consoles/{cid}/code", {"code": bad})[0], 400, bad)
+        self.assertEqual(self.api("POST", f"/api/consoles/{cid}/code", {"code": "abcd1234#wxyz"})[0], 200)
+        out = ""
+        for _ in range(40):
+            out = subprocess.run(["tmux", "-L", self.socket, "capture-pane", "-p", "-J", "-t", f"optimia-{cid}"], capture_output=True, text=True).stdout
+            if "GOT:abcd1234#wxyz" in out:
+                break
+            time.sleep(0.15)
+        self.assertIn("GOT:abcd1234#wxyz", out)
+
+    def test_login_only_works_on_login_consoles_and_known_accounts(self):
+        self.assertEqual(self.api("POST", "/api/accounts/login", {"account": "nadie"})[0], 400)
+        s, d = self.api("POST", "/api/consoles", {"project": "demo", "engine": "demo"})
+        self.addCleanup(lambda: self.api("POST", f"/api/consoles/{d['id']}/close", {}))
+        self.assertEqual(self.api("GET", f"/api/consoles/{d['id']}/login")[0], 400)
+        self.assertEqual(self.api("POST", f"/api/consoles/{d['id']}/code", {"code": "abcd1234efgh"})[0], 400)  # never into an ordinary console
+        self.assertEqual(self.http("POST", "/api/accounts/login", {"account": "default"})[0], 401)  # needs a session
+        self.assertNotIn(consoles.LOGIN_ENGINE, [e["id"] for e in self.api("GET", "/api/consoles/options")[1]["engines"]])
 
     def test_unknown_account_or_model_is_refused(self):
         self.assertEqual(self.api("POST", "/api/consoles", {"project": "demo", "engine": "demo", "account": "nadie"})[0], 400)
