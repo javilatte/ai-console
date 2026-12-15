@@ -410,6 +410,12 @@ class Live(unittest.TestCase):
         self.assertIn("proyectos/demo/documentacion/entrada/", self.openings[-1])
         self.assertIn("asistentes/documentar.md", self.openings[-1])
 
+    def test_the_artifact_guide_needs_no_project(self):
+        s, d = self.api("POST", "/api/consoles", {"project": "", "engine": "claude", "guide": "artifact"})
+        self.assertEqual(s, 201, d)
+        self.addCleanup(lambda: self.api("POST", f"/api/consoles/{d['id']}/close", {}))
+        self.assertIn("asistentes/artifact.md", self.openings[-1])
+
     def test_a_guide_refuses_what_it_does_not_know(self):
         before = len(self.openings)
         for body in (

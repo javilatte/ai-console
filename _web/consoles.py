@@ -152,6 +152,7 @@ GUIDES = {
     "preferencias": ("asistentes/mi-forma-de-trabajar.md", "Ayúdame a definir cómo trabajo."),
     "ensename": ("asistentes/ensename.md", "Enséñame un concepto."),
     "documentar": ("asistentes/documentar.md", "Ayúdame a documentar."),
+    "artifact": ("asistentes/artifact.md", "Ayúdame a crear una página para publicar."),
 }
 
 

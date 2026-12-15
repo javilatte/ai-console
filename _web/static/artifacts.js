@@ -39,7 +39,7 @@ function drawArtifacts() {
   const { items, sources } = arts.data;
   if (!items.length) {
     const box = el('div', 'know-empty');
-    box.append(el('h2', null, 'Ningún artifact'), el('p', null, sources.length ? 'Hay páginas preparadas esperando: pulsa «Nuevo» para publicar una.' : 'Pídele a Claude en una consola «prepara una página en _propuestas/artifacts/<nombre>/» y aparecerá aquí para publicarla.'));
+    box.append(el('h2', null, 'Ningún artifact'), el('p', null, sources.length ? 'Hay páginas preparadas esperando: pulsa «Publicar carpeta».' : 'Pulsa «Crear con Claude»: te hace unas preguntas, prepara la página y luego la publicas desde aquí.'));
     return host.replaceChildren(box);
   }
   host.replaceChildren(...items.map(artCard));
@@ -125,4 +125,5 @@ $('a-go').onclick = async () => {
   }
   $('a-go').disabled = false;
 };
+$('btn-art-make').onclick = () => startGuide('artifact', '', '', 'Crear un artifact');
 $('btn-menu5').onclick = () => document.body.classList.toggle('menu');
