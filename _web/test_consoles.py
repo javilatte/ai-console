@@ -411,11 +411,16 @@ class Live(unittest.TestCase):
         self.assertIn("asistentes/documentar.md", self.openings[-1])
 
     def test_a_project_console_knows_it_can_prepare_pages_to_publish(self):
-        s, d = self.api("POST", "/api/consoles", {"project": "demo", "engine": "claude"})
-        self.assertEqual(s, 201, d)
-        self.addCleanup(lambda: self.api("POST", f"/api/consoles/{d['id']}/close", {}))
-        self.assertIn("_propuestas/artifacts/<nombre>/", self.openings[-1])
-        self.assertIn("tú no publicas", self.openings[-1])
+        from types import SimpleNamespace
+        from unittest import mock
+        view = SimpleNamespace(sandboxed=False, optimia="/optimia", product="/product")
+        with mock.patch("shutil.which", return_value="/bin/true"):
+            argv, _ = consoles.claude_engine(view, "demo")
+            opening = argv[-1]
+            self.assertIn("/optimia/_propuestas/artifacts/<nombre>/", opening)
+            self.assertIn("tú no publicas", opening)
+            self.assertIn("asistentes/artifact.md", opening)
+            self.assertNotIn("_propuestas/artifacts", consoles.claude_engine(view, "")[0][-1])  # no project: no opening at all
 
     def test_the_artifact_guide_needs_no_project(self):
         s, d = self.api("POST", "/api/consoles", {"project": "", "engine": "claude", "guide": "artifact"})

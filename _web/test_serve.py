@@ -112,7 +112,8 @@ class Serve(unittest.TestCase):
         self.assertEqual(h["cache-control"], "no-store")
         self.assertEqual(self.get(f"/artifacts/p/{self.link}/app.js")[0], 200)
         self.assertEqual(self.get(f"/artifacts/p/{self.link}")[0], 302)
-        self.assertEqual(self.get(f"/artifacts/p/{self.link[:-1]}x/")[0], 404)
+        wrong = self.link[:-1] + ("a" if self.link[-1] != "a" else "b")  # always a different token
+        self.assertEqual(self.get(f"/artifacts/p/{wrong}/")[0], 404)
         self.assertEqual(self.get("/artifacts/p/corto/")[0], 404)
 
     def test_a_token_does_not_open_public_or_login_artifacts(self):
