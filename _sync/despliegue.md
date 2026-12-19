@@ -12,7 +12,7 @@ Portal-host solo necesita `_web/` y el programa de usuarios. No lleva Optimia, n
 # desde runner-host, con tu usuario de siempre en portal-host
 cd ~/Documents/Optimia
 ssh <tu-usuario>@portal-host 'mkdir -p ~/optimia/_tools ~/optimia/_local/portal'
-rsync -a --delete --exclude '__pycache__' --exclude 'test_*' _web/ <tu-usuario>@portal-host:optimia/_web/
+rsync -a --delete --exclude '__pycache__' --exclude 'test_*' --exclude '/ui/' _web/ <tu-usuario>@portal-host:optimia/_web/
 rsync -a _tools/portal-user.py _tools/preflight.py <tu-usuario>@portal-host:optimia/_tools/
 ```
 Para actualizar el portal más adelante, repite el `rsync`. Necesita Python 3.11 o más nuevo (`python3 --version`).
