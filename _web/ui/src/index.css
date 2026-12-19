@@ -104,3 +104,7 @@ h1, h2, h3, .title {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* Knowns UI backgrounds: pause CSS motion when offscreen or paused, and under reduced motion (was an inline <style>). */
+[data-kn-ill][data-live="false"] *, [data-kn-ill][data-live="false"] *::before, [data-kn-ill][data-live="false"] *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { [data-kn-ill] *, [data-kn-ill] *::before, [data-kn-ill] *::after { animation: none !important; } }
