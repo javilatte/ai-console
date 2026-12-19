@@ -6,7 +6,7 @@ Este workspace sabe cómo trabajas, qué proyectos llevas y qué sabes y no sabe
 | Amenaza | Control |
 |---|---|
 | Un secreto acaba en el workspace o en su historial | Regla en `AGENTS.md`. `_tools/scan-secrets.py` antes de cada sincronización y en `check.py`. Los secretos viven en un gestor de contraseñas; aquí solo su nombre. `.gitignore` bloquea `*.pem`, `*.jks`, `.env*`. |
-| El proveedor de la sincronización lee todo | El remoto principal es tuyo (`portal-host`, ver `sincronizacion.md`). Lo que vaya a un tercero va cifrado con `age`. |
+| El proveedor de la sincronización lee todo | El remoto es un repo privado de GitHub (ver `sincronizacion.md`): GitHub puede leerlo. No va nada de `_local/` ni de `proyectos/empresa/`. |
 | **Inyección de instrucciones** desde un repo, una web, un issue o una skill de terceros | Regla 5 de `AGENTS.md`: lo externo es dato. Una etapa lee lo mínimo (contrato corto). Los agentes de solo lectura no escriben. Nada se envía a fuera sin que el dueño lo confirme. |
 | Un agente reescribe tus reglas o tu memoria | Los agentes **no escriben** en `AGENTS.md`, `memoria/` ni `skills/`; dejan una propuesta en `_propuestas/`. El dueño la revisa y la aplica. |
 | Una skill de terceros cambia o trae código dañino | `skills.lock` guarda el hash de cada skill. `python3 -I _tools/lock-skills.py --check` avisa de cualquier cambio. Una actualización se revisa con `diff`. Los scripts de una skill (`security-audit`) solo se ejecutan a petición. |

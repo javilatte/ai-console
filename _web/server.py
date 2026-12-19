@@ -614,7 +614,7 @@ def knowledge():
 
 
 def editor_route(method, path, q, body):
-    """The routes that read and change the folder. Runs where the folder is: here, or on the runner."""
+    """The routes that read and change the folder."""
     route = (method, path)
     if route == ("GET", "/api/tree"):
         return 200, {"entries": list_dir(q.get("dir", ""))}
@@ -650,7 +650,7 @@ def editor_route(method, path, q, body):
 
 
 def editor_call(method, path, q, body):
-    """editor_route with its errors turned into (status, data), so it can also answer over the link."""
+    """editor_route with its errors turned into (status, data)."""
     try:
         return editor_route(method, path, q, body)
     except ApiError as e:
@@ -850,10 +850,7 @@ class Handler(BaseHTTPRequestHandler):
                 portal.sessions.destroy(self._token())
                 portal.audit.write("logout", session["user"], self._ip())
                 return self._send(200, {"ok": True}, headers={"Set-Cookie": self._cookie("", 0)})
-            remote = self.server.cfg.get("remote")
-            args = (method, url.path, q, body if method != "GET" else {})
-            # portal role: the editor works on the runner's copy of the folder (one single copy)
-            status, data = remote.api(*args) if remote else editor_call(*args)
+            status, data = editor_call(method, url.path, q, body if method != "GET" else {})
             if method != "GET" and status < 400:
                 portal.audit.write("edit", session["user"], self._ip(), route=url.path[:40], path=str(body.get("path") or body.get("name") or "")[:120])
             return self._send(status, data)
@@ -873,7 +870,7 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch("PUT")
 
 
-def make_server(host, port, portal_dir, public_host=None, behind_proxy=False, scrypt_params=None, remote=None):
+def make_server(host, port, portal_dir, public_host=None, behind_proxy=False, scrypt_params=None):
     loopback = host in ("127.0.0.1", "localhost", "::1")
     srv = ThreadingHTTPServer((host, port), Handler)
     real_port = srv.server_address[1]
@@ -882,67 +879,19 @@ def make_server(host, port, portal_dir, public_host=None, behind_proxy=False, sc
         hosts.add(f"{host}:{real_port}")
     for name in [n.strip().lower() for n in (public_host or "").split(",") if n.strip()]:  # several names: the tunnel's and Tailscale's
         hosts |= {name, f"{name}:{real_port}"}
-    srv.cfg = {"remote": remote, "portal": auth.Portal(portal_dir, scrypt_params), "loopback": loopback, "hosts": hosts, "behind_proxy": behind_proxy, "secure": behind_proxy}
+    srv.cfg = {"portal": auth.Portal(portal_dir, scrypt_params), "loopback": loopback, "hosts": hosts, "behind_proxy": behind_proxy, "secure": behind_proxy}
     return srv
-
-
-def parse_hostport(value, what):
-    host, _, port = (value or "").rpartition(":")
-    if not host or not port.isdigit():
-        raise SystemExit(f"{what} must look like 100.x.y.z:4749")
-    return host.strip("[]"), int(port)
-
-
-def read_link_key(path):
-    import link as link_mod
-    try:
-        return link_mod.load_key(path)
-    except (OSError, link_mod.LinkError) as e:
-        raise SystemExit(f"key file: {e}\nCreate it on the runner with: python3 -I _tools/runner-key.py")
-
-
-def run_runner(args):
-    """The runner: owns the folder, connects OUT to the portal, opens no port."""
-    import runner as runner_mod
-    host, port = parse_hostport(args.portal, "--portal")
-    key = read_link_key(args.key_file or ROOT / "_local" / "runner.key")
-    runner = runner_mod.Runner(editor_call)
-    print(f"AI Console runner -> portal {host}:{port}   (folder: {ROOT})")
-    print("Runner: read, edit, knowledge map and Git only. It runs nothing for the portal.")
-    try:
-        runner.run(host, port, key)
-    except KeyboardInterrupt:
-        pass
 
 
 def main():
     ap = argparse.ArgumentParser(description="AI Console: read and edit your knowledge folder, see its map and its Git state")
-    ap.add_argument("--role", choices=["both", "portal", "runner"], default="both", help="both: everything on this computer (default). portal: login and web page; the folder is on a runner. runner: owns the folder and connects out to the portal.")
-    ap.add_argument("--link-listen", help="portal: where the runner connects, e.g. 100.64.0.10:4749 (a Tailscale or private address)")
-    ap.add_argument("--link-insecure", action="store_true", help="portal: allow a public address for the link (it is not encrypted)")
-    ap.add_argument("--portal", help="runner: the portal's link address, e.g. 100.64.0.10:4749")
-    ap.add_argument("--key-file", help="the key shared by portal and runner (default: _local/portal/runner.key on the portal, _local/runner.key on the runner)")
     ap.add_argument("--port", type=int, default=4747)
     ap.add_argument("--host", default="127.0.0.1", help="use another address only on a network you trust (e.g. Tailscale)")
     ap.add_argument("--public-host", help="the name people type, e.g. ai.example.com (needs --behind-proxy). Several names with commas")
     ap.add_argument("--behind-proxy", action="store_true", help="a tunnel or proxy on this computer gives HTTPS: Secure cookies, real client address from its headers")
     args = ap.parse_args()
-    if args.role == "runner":
-        return run_runner(args)
     portal_dir = Path(os.environ.get("OPTIMIA_PORTAL_DIR") or ROOT / "_local" / "portal")
-    remote = None
-    if args.role == "portal":
-        import link as link_mod
-        import runner as runner_mod
-        host, port = parse_hostport(args.link_listen, "--link-listen")
-        key = read_link_key(args.key_file or portal_dir / "runner.key")
-        try:
-            hub = runner_mod.Hub(host, port, key, args.link_insecure, log=lambda m: print(f"link: {m}", flush=True))
-        except (link_mod.LinkError, OSError) as e:
-            raise SystemExit(f"link: {e}")
-        remote = runner_mod.RemoteEditor(hub)
-        print(f"Portal role: waiting for the runner on {host}:{hub.address[1]} (it connects out; nothing here holds your files).")
-    srv = make_server(args.host, args.port, portal_dir, args.public_host, args.behind_proxy, remote=remote)
+    srv = make_server(args.host, args.port, portal_dir, args.public_host, args.behind_proxy)
     shown = f"https://{args.public_host.split(',')[0]}" if args.public_host else f"http://{'127.0.0.1' if srv.cfg['loopback'] else args.host}:{srv.server_address[1]}"
     print(f"AI Console: {shown}/   (users and log: {portal_dir})")
     if not srv.cfg["portal"].users.any():

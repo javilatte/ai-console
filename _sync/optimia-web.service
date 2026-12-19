@@ -1,12 +1,14 @@
-# AI Console on ONE computer: login, editor and folder together, on localhost.
+# AI Console: login, editor and folder on this computer.
 # Do not copy this by hand: `_tools/install-service.sh` fills in the paths, installs it and starts it.
-# The placeholders (__ROOT__, __PYTHON__, __ARGS__) are replaced there.
+# The placeholders (__ROOT__, __PYTHON__, __ARGS__, __HOME__, __PORTAL__) are replaced there.
 [Unit]
 Description=AI Console (login, editor and folder on this computer)
 After=network-online.target
 
 [Service]
 WorkingDirectory=__ROOT__
+Environment=AICONSOLE_HOME=__HOME__
+Environment=OPTIMIA_PORTAL_DIR=__PORTAL__
 ExecStart=__PYTHON__ -I -u __ROOT__/_web/server.py __ARGS__
 NoNewPrivileges=yes
 Restart=on-failure

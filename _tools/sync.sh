@@ -47,5 +47,5 @@ if [ "$HAS_REMOTE" = 1 ]; then
   fi
   git push --quiet 2>/dev/null && echo "sync: pushed" || echo "sync: push failed, will retry next time"
 else
-  echo "sync: no remote configured (see _sync/portal-host-remoto.md)"
+  echo "sync: no remote configured (see _meta/sincronizacion.md)"
 fi

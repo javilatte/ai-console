@@ -5,12 +5,12 @@ Objetivo: el mismo Optimia en cada equipo del dueño, sin perder cambios y sin q
 ## Opciones comparadas
 | Opción | A favor | En contra |
 |---|---|---|
-| **Git con remoto propio en `portal-host`** (recomendada) | historial, fusión de texto, revisión de cambios, offline, sin terceros, ya tienes el servidor | hay que montar el repo desnudo una vez |
-| Git con remoto en GitHub privado | cero montaje | un tercero guarda tus preferencias y tu mapa de aprendizaje |
+| **Git con remoto en GitHub privado** (la actual) | cero montaje, historial, fusión de texto, revisión de cambios, offline | un tercero guarda tus preferencias y tu mapa de aprendizaje |
+| Git con remoto propio en el servidor | sin terceros | hay que montar y respaldar el repo desnudo |
 | Syncthing | cifrado extremo a extremo, sin servidor | sin historial; los conflictos crean copias `.sync-conflict` |
 | Carpeta de Drive/Dropbox con la envoltura de Faradia (`scrypt` + AES-256-GCM) | ya existe en Faradia | un solo archivo cifrado: sin fusión por archivo ni historial legible |
 
-**Recomendación:** Git con remoto en `portal-host`, por Tailscale. Si algún día quieres un espejo en un tercero, solo de lo no confidencial y cifrado con `age`.
+**Elegido:** Git con un repo privado de GitHub. Cada ordenador tiene su copia; el servidor de la web también, con una clave de despliegue solo para ese repo (`_sync/despliegue.md`).
 
 ## Qué se sincroniza
 | Se sincroniza | No se sincroniza |
@@ -46,9 +46,6 @@ systemctl --user daemon-reload
 systemctl --user enable --now optimia-sync.timer
 ```
 
-## Montar el remoto en `portal-host` (una vez, lo haces tú)
-Esto necesita tu cuenta en `portal-host`; yo no entro ahí. Lee `_sync/portal-host-remoto.md`.
-
 ## Un equipo nuevo
 1. `git clone <remoto> ~/Documents/Optimia`
 2. `bash _tools/install.sh` (muestra qué haría; `--apply` lo hace).
@@ -57,4 +54,4 @@ Esto necesita tu cuenta en `portal-host`; yo no entro ahí. Lee `_sync/portal-ho
 
 
 ## Remoto actual
-El remoto `origin` es un repositorio **privado** de GitHub (`youruser/your-workspace`), puesto desde la web: «+ Nuevo → Remoto de Git». La web comprueba que la dirección responde, que no lleva contraseña dentro y que no hay secretos antes del primer envío; no guarda credenciales: el equipo usa las suyas (aquí, el acceso de `gh` por https). `_sync/portal-host-remoto.md` sigue valiendo si prefieres un remoto propio en portal-host. Un equipo nuevo hace `git clone` de esa dirección. `_local/`, los documentos de entrada y `proyectos/empresa/` no se suben nunca (están en `.gitignore`).
+El remoto `origin` es un repositorio **privado** de GitHub (`youruser/your-workspace`). Se pone a mano (`git remote add origin …`); la web no lo cambia. No guarda credenciales: cada equipo usa las suyas (`gh` por https, o una clave de despliegue en el servidor). Un equipo nuevo hace `git clone` de esa dirección. La web del servidor hace commit y push de cada cambio al guardarlo; los demás equipos lo traen con `sync.sh`. `_local/`, los documentos de entrada y `proyectos/empresa/` no se suben nunca (están en `.gitignore`).

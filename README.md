@@ -30,22 +30,11 @@
 - **Proposals.** Agents leave changes in `_propuestas/`; you read them and apply or discard them. Changes to rules are flagged.
 - **Sign-in:** username, password and TOTP code, or a passkey. Light, dark or automatic theme. Works on a phone.
 
-## How it fits together
+## Where it runs
 
-```
-   your phone / browser                        your machine (with the folder)
-   ────────────────────                        ──────────────────────────────
-          HTTPS                                  ┌──────────────────────────┐
-   ┌──────────────┐   signed link (HMAC)         │  runner                  │
-   │    portal    │ ◄──────────────────────────  │  the folder and its Git  │
-   │ login + page │   opened by the runner       │                          │
-   └──────────────┘                              └──────────────────────────┘
-```
+On **one computer**: the one that holds the folder. At home that can be an always-on server behind a Cloudflare tunnel; at work, the computer itself on `localhost`. Your other computers do not run the web: they keep their own copy of the folder and sync it with Git.
 
-- **One machine:** `--role both` (the default), and you sign in through `localhost`.
-- **Portal and runner apart:** the portal (login and page) can live on an exposed server; the runner, at home, **connects out to it** and opens no port. The portal can only ask for a closed list of editor calls, never "run this".
-
-## Getting started (one machine)
+## Getting started
 
 You need Python 3.11+ and Git. Node is only needed to change the interface (see Development).
 
@@ -55,7 +44,7 @@ python3 -I _tools/portal-user.py add <username>   # you type the password and sc
 python3 -I _web/server.py                          # http://127.0.0.1:4747/
 ```
 
-To run the portal and the runner apart, behind Cloudflare or over Tailscale, follow `_sync/despliegue.md`. The threat model and what is left unprotected are in `_web/CONTEXT.md` and `_meta/seguridad.md`.
+To install it as a service, or to serve it behind Cloudflare from a home server, follow `_sync/despliegue.md`. The threat model and what is left unprotected are in `_web/CONTEXT.md` and `_meta/seguridad.md`.
 
 ## Two folders
 
@@ -71,7 +60,7 @@ If you have a file with the same name as a default one (an agent, a skill, a tem
 
 | Folder | What it holds |
 |---|---|
-| `_web/` | The web: server, portal↔runner link, Git sync, the interface (`ui/` sources, `static/` built) and its tests |
+| `_web/` | The web: server, Git sync, the interface (`ui/` sources, `static/` built) and its tests |
 | `flujos/`, `agentes/`, `asistentes/` | How work is done: the path of a task, the roles, the fixed scripts for an AI session |
 | `skills/`, `comandos/` | Skills in the Agent Skills format and commands (partly third-party, with their licences) |
 | `aprendizaje/` | The learning protocol and the structure of the concept map |

@@ -10,16 +10,12 @@ La primera vez, crea tu usuario en este equipo (tecleas tú la contraseña):
 
 Cada equipo tiene **sus propios usuarios** (`_local/portal/`, o `$OPTIMIA_PORTAL_DIR`), que nunca se sincronizan.
 
-## Tres formas de usarlo (`--role`)
-- **`both`** (por defecto): todo en un equipo, `localhost:4747`. Servicio opcional: `_sync/optimia-web.service`.
-- **`portal`** (portal-host): el login y la página. **No** tiene la carpeta: cada llamada del editor la pide al ejecutor. `--link-listen 100.64.0.10:4749 --key-file …/runner.key`. Con Cloudflare: `--public-host ai.example.com --behind-proxy`. Servicio: `_sync/optimia-portal.service`.
-- **`runner`** (runner-host): tiene la carpeta y su Git. **Se conecta él** al portal (`--portal 100.64.0.10:4749`) y no abre ningún puerto. Servicio: `_sync/optimia-runner.service`.
+## Dónde corre
+En **un solo ordenador**, el que tiene la carpeta: en casa, el servidor siempre encendido detrás de Cloudflare (`--public-host ai.example.com --behind-proxy`); en el trabajo, el propio equipo en `localhost`. Los demás ordenadores no llevan la web: tienen su copia de la carpeta y la sincronizan con Git. Servicio: `_sync/optimia-web.service`, que instala `_tools/install-service.sh`. Puesta en marcha: `_sync/despliegue.md`.
 
-**El enlace** (`link.py`, `runner.py`): una conexión TCP que abre el ejecutor, con una clave compartida que creas tú una vez (`python3 -I _tools/runner-key.py`, nunca se imprime) y copias tú a portal-host. Se prueban la clave los dos lados (un portal falso tampoco puede dar órdenes), y cada mensaje lleva una firma HMAC con dirección y contador: nadie puede cambiarlo, repetirlo ni devolverlo. **No cifra**: va dentro de Tailscale, y el programa se niega a escuchar en una dirección pública (`--link-insecure` si lo aceptas).
+**Riesgo que queda:** quien tome el servidor y se salte el login podría editar los archivos que el editor permite (no código ni terceros), y un agente que los lea luego obedecería lo que pongan. Quien tome el servidor en sí tiene la carpeta y la clave de despliegue de ese único repo (se revoca en GitHub). Todo cambio queda en el historial de Git y en el registro de auditoría.
 
-**Qué puede pedir el portal**: solo `api` y `ping`, y dentro de `api` solo las rutas de `EDITOR_ROUTES` en `runner.py` (leer, buscar, el mapa, propuestas, estado y diff de Git, guardar, crear, borrar, aplicar o descartar propuestas, traer y subir). Cada una pasa por las mismas comprobaciones que en un solo equipo. No hay forma de pedir «ejecuta esto». Si runner-host está apagado, el portal lo dice (503) en vez de colgarse.
-
-**Riesgo que queda:** quien tome portal-host y se salte el login podría editar los archivos que el editor permite (no código ni terceros), y un agente que los lea luego obedecería lo que pongan. Todo queda en el historial de Git y en el registro de auditoría.
+**Propuestas:** `_propuestas/` no se sube a Git, así que se ven en la web del ordenador donde trabajan los agentes. En el servidor la pestaña solo aparece si hay alguna.
 
 ## Git: cómo se sincroniza (`server.py`, sección Git)
 - **Antes de editar** («Editar»), la web hace `fetch` y `rebase` sobre el remoto: editas lo último.
@@ -52,4 +48,4 @@ Contraseña con `scrypt`; TOTP con códigos de un solo uso; fallos con espera cr
 React, Tailwind y componentes de [Spell UI](https://spell.sh) copiados a `ui/src/components/spell/` (con su origen en la cabecera; se cambian ahí como código propio). Geist Serif en titulares, Geist Sans en la interfaz y Geist Mono en el editor, servidas por el propio servidor (licencia en `ui/LICENSES/`). Lo compilado va en `static/` y se sube a Git: el servidor sigue siendo Python sin dependencias y ningún equipo que la sirve necesita Node. Para cambiarla: `cd _web/ui && npm ci && npm run build` (Node no está en el `PATH`: `~/.nvm/versions/node/<versión>/bin`).
 
 ## Dos carpetas: el producto y la del dueño (`layers.py`)
-Por defecto son la misma carpeta (la de arriba de `_web/`). Con `AICONSOLE_HOME=<carpeta>` el dueño guarda lo suyo (memoria, proyectos, `_local/`, `_propuestas/`) aparte, y esta carpeta pasa a ser solo **el producto**: flujos, agentes, skills, asistentes, plantillas y `_tools/`. Si el dueño tiene su propio archivo con el mismo nombre, manda el suyo (`layers.find`). Las herramientas (`aprendizaje.py`, `scan-secrets.py`, `check.py`, `portal-user.py`, `runner-key.py`, `sync.sh`) trabajan sobre la carpeta del dueño.
+Por defecto son la misma carpeta (la de arriba de `_web/`). Con `AICONSOLE_HOME=<carpeta>` el dueño guarda lo suyo (memoria, proyectos, `_local/`, `_propuestas/`) aparte, y esta carpeta pasa a ser solo **el producto**: flujos, agentes, skills, asistentes, plantillas y `_tools/`. Si el dueño tiene su propio archivo con el mismo nombre, manda el suyo (`layers.find`). Las herramientas (`aprendizaje.py`, `scan-secrets.py`, `check.py`, `portal-user.py`, `sync.sh`) trabajan sobre la carpeta del dueño.

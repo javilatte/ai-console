@@ -52,11 +52,12 @@ export function App() {
 
   const openFile = (path: string) => { setOpenPath(null); setTab("files"); setTimeout(() => setOpenPath(path), 0); };
   const s = gitSummary(git);
-  const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number }[] = [
+  type TabItem = { id: Tab; label: string; icon: React.ReactNode; count?: number };
+  const tabs = ([
     { id: "files", label: "Carpeta", icon: <FolderTree size={16} /> },
     { id: "knowledge", label: "Conocimiento", icon: <BookOpen size={16} /> },
     { id: "proposals", label: "Propuestas", icon: <Inbox size={16} />, count: pending },
-  ];
+  ] as TabItem[]).filter((t) => t.id !== "proposals" || pending > 0 || tab === "proposals");  // proposals live where the agents work; elsewhere the tab stays out of the way
 
   return (
     <div className="h-dvh flex flex-col">

@@ -1,7 +1,0 @@
-[Unit]
-Description=Optimia: keep a read-only mirror of the private repo (runs on portal-host)
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/git -C %h/optimia-mirror pull --ff-only --quiet
-Nice=10

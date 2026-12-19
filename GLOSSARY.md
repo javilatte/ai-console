@@ -6,9 +6,8 @@ Los términos que usamos igual el dueño y el agente. En el código, el nombre d
 |---|---|---|
 | producto | Este repo: flujos, agentes, skills, plantillas, herramientas y la web. | `PRODUCT` (`_web/layers.py`) |
 | carpeta del dueño | La carpeta Markdown con su forma de trabajar, sus proyectos y su aprendizaje. Es la fuente de verdad y se sincroniza con Git. Si tiene un archivo con el mismo nombre que uno del producto, gana el suyo. | `ROOT`, `AICONSOLE_HOME` |
-| portal | La parte expuesta de la web: login y página. No guarda archivos. | `--role portal` |
-| ejecutor | El proceso del ordenador de casa que guarda la carpeta y atiende al portal, solo con una lista cerrada de rutas. | `runner`, `EDITOR_ROUTES` |
-| enlace | La conexión firmada (HMAC) que el ejecutor abre hacia el portal. | `link.py` |
+| la web | Login, página y editor, en el ordenador que tiene la carpeta. Solo lee y escribe archivos de texto y usa Git. | `_web/server.py` |
+| servidor | El ordenador siempre encendido que sirve la web por Cloudflare, con su propia copia de la carpeta. | `--public-host`, `--behind-proxy` |
 | propuesta | Un cambio que un agente deja en `_propuestas/` para que el dueño lo aplique. | `proposals` |
 | concepto | Una idea que el dueño debe entender, en `aprendizaje/mapa/`. Estados: `nuevo`, `visto`, `comprendido`, `dominado`. | `aprendizaje.py` |
 | deuda de conocimiento | Los conceptos que el dueño aún no ha entendido (`nuevo` o `visto`). No bloquea una tarea. | `PENDING`, `deuda.md` |
