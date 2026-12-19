@@ -11,7 +11,6 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import consoles  # noqa: E402
 import link  # noqa: E402
 import runner  # noqa: E402
 
@@ -160,16 +159,7 @@ class RunnerRules(unittest.TestCase):
     def setUp(self):
         self.hub = runner.Hub("127.0.0.1", 0, KEY, log=lambda *a: None)
         self.calls = []
-
-        class Mgr:
-            def create(_, *a):
-                self.calls.append(a)
-                return "abc123abc123"
-
-            def options(_):
-                return {"projects": []}
-
-        self.r = runner.Runner(Mgr(), lambda m, p, q, b: (200, {"echo": [m, p, q, b]}), log=lambda *a: None)
+        self.r = runner.Runner(lambda m, p, q, b: self.calls.append((m, p)) or (200, {"echo": [m, p, q, b]}), log=lambda *a: None)
         threading.Thread(target=self.r.run, args=("127.0.0.1", self.hub.address[1], KEY), daemon=True).start()
         end = time.time() + 5
         while not self.hub.connected() and time.time() < end:
@@ -185,7 +175,7 @@ class RunnerRules(unittest.TestCase):
                 self.hub.request(op, {"cmd": "id"})
             self.assertEqual(cm.exception.status, 400, op)
 
-    def test_consoles_accounts_and_artifacts_are_refused_even_with_a_manager(self):
+    def test_consoles_accounts_and_artifacts_are_refused(self):
         for op in ("options", "list", "create", "close", "attach", "new_account", "login_start", "login_code", "check", "art_state", "art_read"):
             with self.assertRaises(runner.ApiFailure) as cm:
                 self.hub.request(op, {"project": "x", "account": "default"})
@@ -195,7 +185,7 @@ class RunnerRules(unittest.TestCase):
     def test_the_editor_call_only_accepts_the_listed_routes(self):
         refused = (("DELETE", "/api/file"), ("GET", "/etc/passwd"), ("GET", "../api/x"), ("GET", "/api/check"),
                    ("POST", "/api/lock"), ("POST", "/api/deploy"), ("POST", "/api/project"), ("POST", "/api/project/delete"),
-                   ("POST", "/api/git/remote"), ("POST", "/api/schedules"), ("POST", "/api/schedules/run"),
+                   ("POST", "/api/git/remote"), ("POST", "/api/git/commit"), ("POST", "/api/schedules"), ("POST", "/api/schedules/run"),
                    ("POST", "/api/artifacts/publish"), ("POST", "/api/documents/upload"))
         for method, path in refused:
             with self.assertRaises(runner.ApiFailure, msg=path):
@@ -216,7 +206,7 @@ class RunnerRules(unittest.TestCase):
         self.fail("the runner did not reconnect")
 
     def test_one_runner_at_a_time_and_the_newer_wins(self):
-        r2 = runner.Runner(None, lambda *a: (200, {}), log=lambda *a: None)
+        r2 = runner.Runner(lambda *a: (200, {}), log=lambda *a: None)
         t = threading.Thread(target=r2.run, args=("127.0.0.1", self.hub.address[1], KEY), daemon=True)
         t.start()
         time.sleep(1.5)

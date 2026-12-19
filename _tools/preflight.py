@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that a computer is ready for its role, before you start the services. Changes nothing, prints no secrets.
 
-    python3 -I _tools/preflight.py runner     runner-host: consoles and files
+    python3 -I _tools/preflight.py runner     runner-host: the folder and its Git copy
     python3 -I _tools/preflight.py portal     portal-host: login and web page
     python3 -I _tools/preflight.py work       one computer, localhost (the work computer)
 """
@@ -14,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "_web"))
+import layers  # noqa: E402
 import link  # noqa: E402
-import sandbox  # noqa: E402
 
 results = []
 
@@ -52,15 +52,23 @@ def tailscale_ip():
     return r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else None
 
 
+def folder_ok():
+    home = layers.home()
+    check((home / "AGENTS.md").exists(), f"the folder is here ({home})", "set AICONSOLE_HOME to your folder (e.g. ~/Documents/Optimia)")
+    check((home / ".git").exists(), "the folder is a Git repository", f"cd {home} && git init")
+    r = subprocess.run(["git", "-C", str(home), "remote"], capture_output=True, text=True)
+    if r.stdout.strip():
+        print("  ok   the folder has a Git remote (saves are pushed)")
+    else:
+        warn("the folder has no Git remote", "saves stay on this computer until you add one (see _sync/apolo-remoto.md)")
+
+
 def runner():
-    print("RUNNER (this computer owns the files and the consoles)")
+    print("RUNNER (this computer owns the folder and its Git copy)")
     python_ok()
-    check(have("tmux"), "tmux installed", "sudo apt install tmux")
-    check(have("bwrap") and sandbox.Sandbox.available(), "bwrap installed and working", "sudo apt install bubblewrap (some systems block user namespaces)")
-    check(have("claude"), "claude installed", "install Claude Code")
-    check((ROOT / "AGENTS.md").exists(), "this is the Optimia folder", "run it from ~/Documents/Optimia")
-    check((ROOT / "_local" / "rutas.toml").exists(), "_local/rutas.toml (where each project is on this computer)", "copy _sync/rutas.example.toml to _local/rutas.toml and edit it")
-    key_ok(ROOT / "_local" / "runner.key", "python3 -I _tools/runner-key.py  (then copy the file to portal-host yourself)")
+    check(have("git"), "git installed", "sudo apt install git")
+    folder_ok()
+    key_ok(layers.home() / "_local" / "runner.key", "python3 -I _tools/runner-key.py  (then copy the file to portal-host yourself)")
     ip = tailscale_ip()
     check(bool(ip), f"Tailscale up ({ip})" if ip else "Tailscale up", "tailscale up")
     if have("loginctl"):
@@ -68,14 +76,10 @@ def runner():
         check("yes" in r.stdout, "linger on (the runner keeps running with nobody logged in)", f"loginctl enable-linger {os.environ.get('USER', '$USER')}")
     unit = Path.home() / ".config" / "systemd" / "user" / "optimia-runner.service"
     check(unit.exists(), "service installed (optimia-runner.service)", f"mkdir -p {unit.parent} && cp _sync/optimia-runner.service {unit.parent}/ and edit the portal address")
-    if (ROOT / "_local" / "motores.toml").exists():
-        print("  ok   local model configured (_local/motores.toml)")
-    else:
-        warn("no local model configured", "optional: copy _sync/motores.example.toml to _local/motores.toml")
 
 
 def portal():
-    print("PORTAL (this computer shows the web page and checks the login; it holds no files or consoles)")
+    print("PORTAL (this computer shows the web page and checks the login; it holds no files)")
     python_ok()
     check((ROOT / "_web" / "server.py").exists(), "the code is here (_web/)", "copy the _web/ folder to this computer")
     if have("claude"):
@@ -92,31 +96,20 @@ def portal():
 
 
 def work():
-    print("WORK COMPUTER (everything on one computer, localhost:4747, its own users)")
+    print("ONE COMPUTER (login, editor and folder together, localhost:4747)")
     python_ok()
-    check(have("tmux"), "tmux installed", "sudo apt install tmux")
-    bw = have("bwrap") and sandbox.Sandbox.available()
-    if bw:
-        check(True, "bwrap installed and working (consoles run isolated)")
-    else:
-        warn("no bwrap", "consoles only work with --no-sandbox, as you, and only on localhost. Install bubblewrap for isolation.")
-    check(have("claude"), "claude installed", "install Claude Code")
-    check((ROOT / "_local" / "rutas.toml").exists(), "_local/rutas.toml", "copy _sync/rutas.example.toml to _local/rutas.toml and edit it")
+    check(have("git"), "git installed", "sudo apt install git")
+    folder_ok()
     try:
-        s = socket.socket()
-        s.bind(("127.0.0.1", 4747))
-        s.close()
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 4747))
+        sock.close()
         check(True, "port 4747 is free")
     except OSError:
         warn("port 4747 is busy", "maybe the service is already running; fine if so")
     import auth  # noqa: E402
     folder = Path(os.environ.get("OPTIMIA_PORTAL_DIR") or ROOT / "_local" / "portal")
     check(auth.Users(folder).any(), "a user exists (their own, not synced with home)", "python3 -I _tools/portal-user.py add <user>")
-    try:
-        import cryptography  # noqa: F401
-        print("  ok   notifications available (python3-cryptography)")
-    except ImportError:
-        warn("no python3-cryptography", "optional: without it the notifications stay off and the rest works")
     unit = Path.home() / ".config" / "systemd" / "user" / "optimia-web.service"
     if sys.platform.startswith("linux"):
         if unit.exists():

@@ -8,4 +8,4 @@ Lo que explica cómo está hecho esto. Lo lee quien quiera cambiarlo, no la IA e
 - `motores.md`: cómo funciona con Claude, con otras IA o con un modelo local.
 - `faradia.md`: qué pasa con la web de Faradia.
 - `esquema.md`: los campos de cada tipo de archivo.
-- `portal.md`: diseño de las consolas de Claude en la web (acceso, aislamiento, cuentas). Sin construir.
+- `portal.md`: la web mínima, el portal y el ejecutor, y qué puede hacer cada uno.

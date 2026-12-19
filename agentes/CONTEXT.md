@@ -29,8 +29,6 @@ Texto del rol.
 | Motor | Cómo |
 |---|---|
 | **Claude Code** | `python3 -I _tools/render-agents.py --target claude --install` (o `_tools/install.sh --apply`) escribe copias generadas en `~/.claude/agents` y `~/.claude/commands`. Los agentes conservan su nombre (excepto `planner` → `ecc-planner`, para no pisar tu rol); los comandos son `/ecc-<nombre>`. Nunca sobrescribe un archivo que no generó él. |
-| **Modelo local u otra IA** | `python3 -I _tools/ia.py agente python-reviewer "revisa el último commit" --repo RUTA` o `ia.py comando plan "…"`. Habla con cualquier servidor compatible con la API de OpenAI (`_local/motores.toml`, ejemplo en `_sync/motores.example.toml`) y necesita un modelo con llamadas a herramientas. |
+| **Otra IA** | Lee el `.md` del agente o del comando y sigue sus instrucciones. |
 
-`ia.py` da al modelo solo cuatro herramientas, todas limitadas a `--repo`: leer archivo, listar carpeta, buscar y `git` de solo lectura. Con `--edit` añade escribir archivo y ejecutar comando, y **cada uno te pregunta**. Se niega a hablar con un servidor fuera de tu equipo o tu red salvo `allow_remote = true`. `ia.py list` enseña todo lo disponible.
-
-Límites: los comandos de ECC que lanzan otros subagentes, hooks o `/comandos` de Claude funcionan peor con un modelo local (se salta el paso que necesita una herramienta que no tiene). Un modelo local pequeño se equivoca más: para revisar, mejor el más capaz que tengas.
+Límites: los comandos de ECC que lanzan otros subagentes, hooks o `/comandos` de Claude funcionan peor fuera de Claude Code.

@@ -1,28 +1,24 @@
 #!/usr/bin/env bash
-# Installs AI Console as a user service on THIS computer (one machine: editor, login, consoles and files together).
+# Installs AI Console as a user service on THIS computer (one machine: login, editor and folder together).
 # Meant for the work computer. Home uses a portal and a runner instead (see _sync/despliegue.md).
 #
 #   _tools/install-service.sh                 install and start (Linux: systemd --user; macOS: launchd)
-#   _tools/install-service.sh --no-sandbox    consoles without isolation: they run as you and see your whole home.
-#                                             Only when bwrap (bubblewrap) cannot be installed.
 #   _tools/install-service.sh --port 4800     another port (default 4747)
 #   _tools/install-service.sh --status        is it running? where is it?
 #   _tools/install-service.sh --uninstall     stop and remove the service (your data in _local/ stays)
 #
-# It listens on 127.0.0.1 only, keeps its users and keys in _local/portal (never synced), and sends notifications
-# without naming your consoles or tasks. It changes nothing outside this folder and the service file, and it never
+# It listens on 127.0.0.1 only and keeps its users and keys in _local/portal (never synced). It changes nothing outside this folder and the service file, and it never
 # asks for or prints a password: you create your user yourself (portal-user.py).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
-PORT=4747; SANDBOX=1; ACTION=install
+PORT=4747; ACTION=install
 while [ $# -gt 0 ]; do
   case "$1" in
-    --no-sandbox) SANDBOX=0 ;;
     --port) PORT="${2:?--port needs a number}"; shift ;;
     --status) ACTION=status ;;
     --uninstall) ACTION=uninstall ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-service: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -60,26 +56,16 @@ uninstall)
   else
     launchctl unload "$PLIST" 2>/dev/null || true; rm -f "$PLIST"
   fi
-  say "Service removed. Open consoles keep running in tmux until you close them. Your data in _local/ was not touched."
+  say "Service removed. Your data in _local/ was not touched."
   exit 0 ;;
 esac
 
 # ---- install ----
 PYTHON="$(command -v python3 || true)"; [ -n "$PYTHON" ] || fail "python3 not found"
 "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || fail "Python 3.11 or newer is needed"
-command -v tmux >/dev/null || fail "tmux is not installed (Linux: sudo apt install tmux; macOS: brew install tmux)"
-command -v claude >/dev/null || say "note: claude is not on the PATH of this shell; consoles need it. Install Claude Code before opening one."
-if [ "$SANDBOX" = 1 ] && [ "$OS" = Linux ]; then
-  command -v bwrap >/dev/null || fail "bwrap is missing: install bubblewrap (sudo apt install bubblewrap), or accept running consoles as yourself with --no-sandbox"
-fi
-if [ "$SANDBOX" = 1 ] && [ "$OS" != Linux ]; then
-  say "note: bwrap only exists on Linux, so on this system the consoles need --no-sandbox. Installing with it."; SANDBOX=0
-fi
-[ -f "$ROOT/_local/rutas.toml" ] || say "note: _local/rutas.toml does not exist yet (where each project is on this computer): cp _sync/rutas.example.toml _local/rutas.toml and edit it"
-"$PYTHON" -c 'import cryptography' 2>/dev/null || say "note: python3-cryptography is not installed, so phone/desktop notifications stay off (everything else works)"
+command -v git >/dev/null || fail "git is not installed"
 
-ARGS="--role both --port $PORT --generic-notifications"
-[ "$SANDBOX" = 1 ] || ARGS="$ARGS --no-sandbox"
+ARGS="--role both --port $PORT"
 
 # a user must exist before the first visit; you type the password, never this script
 if ! "$PYTHON" -I -c "import sys; sys.path.insert(0, '$ROOT/_web'); import auth, os, pathlib; sys.exit(0 if auth.Users(pathlib.Path(os.environ.get('OPTIMIA_PORTAL_DIR') or '$ROOT/_local/portal')).any() else 1)"; then
@@ -123,9 +109,9 @@ fi
 
 if health; then
   say "AI Console is running at $URL"
-  say "  Open it in the browser; to use it as an app, use the browser menu: Install app (or the 'Avisos y app' entry inside)."
+  say "  Open it in the browser."
   [ "$OS" = Linux ] && say "  Logs: journalctl --user -u $UNIT_NAME -f" || say "  Logs: $LOG_DIR/service.log"
-  say "  Update later: git pull, then re-run this script. Open consoles survive the restart."
+  say "  Update later: git pull, then re-run this script."
 else
   fail "it did not answer at $URL. Look at the log: $([ "$OS" = Linux ] && echo "journalctl --user -u $UNIT_NAME -n 30" || echo "$LOG_DIR/service.log")"
 fi

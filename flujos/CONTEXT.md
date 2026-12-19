@@ -13,5 +13,5 @@ Cada flujo es un `CONTEXT.md` corto: qué se hace, dónde para y qué deja. Los 
 
 Entender lo hecho (paso 5) **no es una parada**: se ofrece al terminar, pero la tarea se cierra igual. Lo que el dueño no haya entendido pasa a **deuda de conocimiento** (conceptos `nuevo` en `aprendizaje/mapa/`, visibles en `aprendizaje/deuda.md` y en el árbol de la web) y se salda cuando él quiera.
 
-## Desde la web (consolas)
-La consola ve Optimia en solo lectura. Lo que una etapa deba escribir en `proyectos/`, `aprendizaje/` o `memoria/` (conceptos de deuda, ficha del proyecto, un ADR) se deja como propuesta en `_propuestas/<nombre>/<ruta final>` (ver `_propuestas/CONTEXT.md`); el código del proyecto sí se edita en su carpeta.
+## Si Optimia es de solo lectura para el agente
+Lo que deba escribir en `proyectos/`, `aprendizaje/` o `memoria/` (conceptos de deuda, ficha del proyecto, un ADR) se deja como propuesta en `_propuestas/<nombre>/<ruta final>` (ver `_propuestas/CONTEXT.md`); el dueño la aplica desde la web. El código del proyecto sí se edita en su repo.

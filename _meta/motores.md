@@ -24,10 +24,10 @@ Cada agente declara `razonamiento`, no un modelo.
 | `alto` | planner, reviewer, debugger, auditor, corrector, tutor | `opus` | el modelo más capaz que tengas; revisa más tú |
 | `medio` | implementer, test-writer, verifier, researcher, doc-writer, pr-writer, memoria-de-proyecto | `sonnet` | uno mediano |
 | `bajo` | committer | `haiku` | uno pequeño |
-La correspondencia está en `_tools/render-agents.py` y se puede cambiar por equipo en `_local/motores.toml` (ejemplo en `_sync/motores.example.toml`).
+La correspondencia está en `_tools/render-agents.py` y se puede cambiar por equipo en `_local/motores.toml`.
 
 ## Por qué cabe en un modelo pequeño
-Una etapa carga solo su contrato, su rol y sus entradas, menos de unos 8.000 tokens. No hay que mantener en la cabeza todo el workspace.
+El flujo de una tarea es un contrato corto y cada rol carga solo lo suyo. No hay que mantener en la cabeza toda la carpeta.
 
 ## Reglas por clasificación
 | Clasificación del proyecto | Motor permitido |

@@ -1,20 +1,13 @@
-# AI Console on ONE computer (the work computer): editor, login, consoles and files together, on localhost.
+# AI Console on ONE computer: login, editor and folder together, on localhost.
 # Do not copy this by hand: `_tools/install-service.sh` fills in the paths, installs it and starts it.
 # The placeholders (__ROOT__, __PYTHON__, __ARGS__) are replaced there.
-#
-# Two details that matter:
-#  - KillMode=process: restarting the service stops only the web server. The consoles live in a tmux server that
-#    keeps running, so an update never kills a conversation in progress.
-#  - No PrivateTmp: the tmux socket lives in /tmp. A private /tmp would be new after each restart and the
-#    open consoles would be orphaned.
 [Unit]
-Description=AI Console (editor, consoles and files on this computer)
+Description=AI Console (login, editor and folder on this computer)
 After=network-online.target
 
 [Service]
 WorkingDirectory=__ROOT__
 ExecStart=__PYTHON__ -I -u __ROOT__/_web/server.py __ARGS__
-KillMode=process
 NoNewPrivileges=yes
 Restart=on-failure
 RestartSec=5
