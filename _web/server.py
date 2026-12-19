@@ -1383,18 +1383,9 @@ def run_runner(args):
     key = read_link_key(args.key_file or ROOT / "_local" / "runner.key")
     data_dir = Path(os.environ.get("OPTIMIA_PORTAL_DIR") or ROOT / "_local" / "runner")
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    sb = sandbox_mod.Sandbox(ROOT, data_dir, product=PRODUCT) if sandbox_mod.Sandbox.available() else None
-    mgr = consoles.Consoles(ROOT, data_dir, sandbox=sb, product=PRODUCT) if (sb and consoles.Consoles.allowed(False, True, True)) else None
-    runner = runner_mod.Runner(mgr, editor_call, artifacts=ARTIFACTS)
-    global ART_NUDGE
-    ART_NUDGE = runner.nudge_artifacts
-    if mgr:
-        global SCHEDULES
-        SCHEDULES = schedules_mod.Schedules(ROOT, mgr, log=lambda m: print(f"schedules: {m}", flush=True), emit=runner.emit, artifacts=ARTIFACTS, on_artifacts=runner.nudge_artifacts)
-        SCHEDULES.start()
-        watch.Attention(mgr, runner.emit, log=lambda m: print(m, flush=True)).start()
+    runner = runner_mod.Runner(None, editor_call)  # no consoles, accounts, schedules or artifacts over the link
     print(f"AI Console runner -> portal {host}:{port}   (data: {data_dir})")
-    print("Consoles: isolated with bwrap." if mgr else "Consoles: OFF here (they need bwrap and tmux). The editor still works.")
+    print("Runner: read, edit, knowledge map and Git only. It runs nothing for the portal.")
     try:
         runner.run(host, port, key)
     except KeyboardInterrupt:

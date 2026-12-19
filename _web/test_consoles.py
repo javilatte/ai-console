@@ -23,8 +23,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auth  # noqa: E402
 import consoles  # noqa: E402
-import link  # noqa: E402
-import runner  # noqa: E402
 import server  # noqa: E402
 
 FAST = {"n": 2**10}
@@ -101,7 +99,7 @@ class Live(unittest.TestCase):
 
     @classmethod
     def start_server(cls, base, mgr):
-        """One computer: the web server owns the consoles. RemoteLive overrides this with portal + runner."""
+        """One computer: the web server owns the consoles."""
         return server.make_server("127.0.0.1", 0, base / "portal", scrypt_params=FAST, consoles_manager=mgr)
 
     @classmethod
@@ -520,43 +518,6 @@ class Live(unittest.TestCase):
             self.assertIsNone(srv.cfg["consoles"])  # even an injected manager is ignored
             srv.server_close()
 
-
-
-@unittest.skipUnless(shutil.which("tmux"), "tmux is not installed")
-class RemoteLive(Live):
-    """The same tests again, but through a portal and a runner that are connected by the link."""
-
-    @classmethod
-    def start_server(cls, base, mgr):
-        cls.key = bytes.fromhex(link.new_key())
-        cls.hub = runner.Hub("127.0.0.1", 0, cls.key, log=lambda *a: None)
-        cls.runner = runner.Runner(mgr, server.editor_call, log=lambda *a: None)
-        threading.Thread(target=cls.runner.run, args=("127.0.0.1", cls.hub.address[1], cls.key), daemon=True).start()
-        end = time.time() + 10
-        while not cls.hub.connected() and time.time() < end:
-            time.sleep(0.05)
-        assert cls.hub.connected(), "the runner did not connect"
-        return server.make_server("127.0.0.1", 0, base / "portal-web", scrypt_params=FAST, consoles_manager=runner.RemoteConsoles(cls.hub))
-
-    @classmethod
-    def stop_extra(cls):
-        cls.runner.stop.set()
-        cls.hub.close()
-
-    def test_the_portal_has_no_consoles_of_its_own(self):
-        self.assertIsInstance(self.srv.cfg["consoles"], runner.RemoteConsoles)
-        self.assertFalse(hasattr(self.srv.cfg["consoles"], "tmux"))
-
-    def test_when_the_runner_is_away_the_portal_says_so_instead_of_hanging(self):
-        saved = self.hub.link
-        self.hub.link = None
-        try:
-            s, d = self.api("GET", "/api/consoles")
-            self.assertEqual(s, 503)
-            self.assertIn("ejecutor", d["error"])
-            self.assertEqual(self.api("GET", "/api/tree")[0], 503)
-        finally:
-            self.hub.link = saved
 
 
 if __name__ == "__main__":

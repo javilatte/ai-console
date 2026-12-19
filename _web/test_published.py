@@ -6,16 +6,13 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import artifacts as art  # noqa: E402
-import link  # noqa: E402
 import published as pub  # noqa: E402
-import runner  # noqa: E402
 import server  # noqa: E402
 
 
@@ -167,52 +164,6 @@ class Hostile(Base):
         r = self.copy.sync(liar)
         self.assertEqual(r["updated"], ["ok"])
         self.assertEqual(self.copy.slugs(), ["ok"])
-
-
-class OverTheLink(Base):
-    def setUp(self):
-        super().setUp()
-        self.key = bytes.fromhex(link.new_key())
-        self.hub = runner.Hub("127.0.0.1", 0, self.key, log=lambda *a: None)
-        self.runner = runner.Runner(None, server.editor_call, log=lambda *a: None, artifacts=self.store)
-        self.connected = threading.Event()
-        self.hub.on_connect = self.connected.set
-        threading.Thread(target=self.runner.run, args=("127.0.0.1", self.hub.address[1], self.key), daemon=True).start()
-        self.assertTrue(self.connected.wait(10), "the runner did not connect")
-        self.remote = runner.RemoteArtifacts(self.hub)
-
-    def tearDown(self):
-        self.runner.stop.set()
-        self.hub.close()
-        super().tearDown()
-
-    def test_the_portal_copies_through_the_link(self):
-        (self.src / "data.json").write_bytes(os.urandom(art.CHUNK + 5))
-        self.publish(visibility="enlace")
-        r = self.copy.sync(self.remote)
-        self.assertEqual((r["updated"], r["failed"]), (["informe"], {}))
-        self.assertEqual((self.copy.dir / "informe" / "site" / "data.json").read_bytes(), (self.src / "data.json").read_bytes())
-        self.assertGreaterEqual(len(self.copy.meta("informe")["token"]), 30)
-
-    def test_the_runner_nudges_and_a_reconnect_triggers_the_sync_hook(self):
-        got = threading.Event()
-        self.hub.on_event = lambda e: got.set() if e == {"kind": "artifacts"} else None
-        self.runner.nudge_artifacts()
-        self.assertTrue(got.wait(5))
-
-    def test_the_closed_list_refuses_other_art_operations_and_a_runner_without_a_store(self):
-        with self.assertRaises(runner.ApiFailure) as e:
-            self.hub.request("art_write", {"slug": "x"})
-        self.assertEqual(e.exception.status, 400)
-        self.runner.artifacts = None
-        with self.assertRaises(runner.ApiFailure) as e:
-            self.remote.state()
-        self.assertEqual(e.exception.status, 409)
-
-    def test_errors_of_the_store_reach_the_portal_as_errors(self):
-        with self.assertRaises(runner.ApiFailure) as e:
-            self.remote.published_files("nadie")
-        self.assertEqual(e.exception.status, 404)
 
 
 if __name__ == "__main__":

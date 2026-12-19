@@ -5,10 +5,10 @@ that touches the workspace or the consoles it asks the runner over the link (lin
 RUNNER (runner-host): owns Optimia, the repositories, the accounts, the sandbox and the consoles. It CONNECTS OUT to
 the portal and opens no port.
 
-The runner does not trust the portal. It only does what is in OPS below, and every operation goes through the
-same checks as on a single computer: a project must be in _local/rutas.toml, an account must exist, the sandbox
-must be there, the editor refuses code and third-party folders. A portal that is taken over can open the consoles
-and edit the files that you could, and nothing else. It cannot make the runner run an arbitrary command.
+The runner does not trust the portal. It only does what is in OPS below: read and edit the workspace, see the
+knowledge map and sync it with Git, through the routes in EDITOR_ROUTES and the same checks as on a single computer
+(the editor refuses code and third-party folders). It opens no console, signs in to no account and runs no
+scheduled task: a portal that is taken over can edit the files that you could, and nothing else.
 """
 import base64
 import os
@@ -26,7 +26,14 @@ import artifacts as artifacts_mod
 import consoles as consoles_mod
 import link as link_mod
 
-OPS = {"options", "list", "create", "close", "new_account", "login_start", "login_state", "login_code", "art_state", "art_files", "art_read", "check", "api", "attach", "detach", "ping"}
+OPS = {"api", "ping"}
+EDITOR_ROUTES = {
+    ("GET", "/api/tree"), ("GET", "/api/file"), ("GET", "/api/search"), ("GET", "/api/knowledge"),
+    ("GET", "/api/proposals"), ("GET", "/api/git/status"), ("GET", "/api/git/diff"), ("GET", "/api/git/remote"),
+    ("PUT", "/api/file"), ("POST", "/api/new"), ("POST", "/api/delete"),
+    ("POST", "/api/proposals/apply"), ("POST", "/api/proposals/discard"),
+    ("POST", "/api/git/commit"), ("POST", "/api/git/sync"),
+}
 MAX_CHANNELS = 16
 HEARTBEAT = 15
 DEAD_AFTER = 60
@@ -459,44 +466,16 @@ class Runner:
             pass
 
     def _do(self, op, a, lk):
-        m = self.mgr
         if op == "ping":
-            return {"ok": True}
-        if op.startswith("art_"):
-            return self._artifact_op(op, a)
-        if m is None and op not in ("api",):
-            raise consoles_mod.ConsoleError(409, "las consolas están desactivadas en el ejecutor (¿no hay bwrap?)")
-        if op == "options":
-            return m.options()
-        if op == "list":
-            return {"consoles": m.list()}
-        if op == "create":
-            return {"id": m.create(str(a.get("project", "")), str(a.get("engine", "")), str(a.get("title", "")), str(a.get("account") or "default"), str(a.get("model", "")), a.get("cols", 120), a.get("rows", 32), str(a.get("guide") or ""), str(a.get("topic") or ""))}
-        if op == "close":
-            m.close(str(a.get("cid", "")))
-            return {"ok": True}
-        if op == "new_account":
-            return {"name": m.new_account(str(a.get("name", "")))}
-        if op == "login_start":
-            return {"id": m.login_start(str(a.get("account", "")))}
-        if op == "login_state":
-            return m.login_state(str(a.get("cid", "")))
-        if op == "login_code":
-            m.login_code(str(a.get("cid", "")), str(a.get("code", "")))
-            return {"ok": True}
-        if op == "check":
-            m._check(str(a.get("cid", "")))
             return {"ok": True}
         if op == "api":
             method, path = str(a.get("method", "")), str(a.get("path", ""))
-            if method not in ("GET", "PUT", "POST") or not path.startswith("/api/"):
+            if (method, path) not in EDITOR_ROUTES:
                 raise consoles_mod.ConsoleError(400, "ruta no permitida")
             q = {str(k): str(v) for k, v in (a.get("q") or {}).items()} if isinstance(a.get("q"), dict) else {}
             body = a.get("body") if isinstance(a.get("body"), dict) else {}
             status, data = self.editor(method, path, q, body)
             return {"status": status, "data": data}
-        if op == "attach":
-            return self._attach(a, lk)
         raise consoles_mod.ConsoleError(400, "operación no permitida")
 
     def _artifact_op(self, op, a):

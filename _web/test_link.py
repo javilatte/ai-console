@@ -185,15 +185,23 @@ class RunnerRules(unittest.TestCase):
                 self.hub.request(op, {"cmd": "id"})
             self.assertEqual(cm.exception.status, 400, op)
 
-    def test_the_editor_call_only_accepts_api_paths_and_known_methods(self):
-        for method, path in (("DELETE", "/api/file"), ("GET", "/etc/passwd"), ("GET", "../api/x")):
-            with self.assertRaises(runner.ApiFailure):
-                self.hub.request("api", {"method": method, "path": path})
-        self.assertEqual(self.hub.request("api", {"method": "GET", "path": "/api/tree", "q": {"dir": "x"}})["status"], 200)
+    def test_consoles_accounts_and_artifacts_are_refused_even_with_a_manager(self):
+        for op in ("options", "list", "create", "close", "attach", "new_account", "login_start", "login_code", "check", "art_state", "art_read"):
+            with self.assertRaises(runner.ApiFailure) as cm:
+                self.hub.request(op, {"project": "x", "account": "default"})
+            self.assertEqual(cm.exception.status, 400, op)
+        self.assertEqual(self.calls, [])
 
-    def test_arguments_are_passed_as_text_only(self):
-        self.hub.request("create", {"project": ["a"], "engine": {"b": 1}, "title": None, "account": "", "model": 5})
-        self.assertEqual(self.calls[-1], ("['a']", "{'b': 1}", "None", "default", "5", 120, 32, "", ""))
+    def test_the_editor_call_only_accepts_the_listed_routes(self):
+        refused = (("DELETE", "/api/file"), ("GET", "/etc/passwd"), ("GET", "../api/x"), ("GET", "/api/check"),
+                   ("POST", "/api/lock"), ("POST", "/api/deploy"), ("POST", "/api/project"), ("POST", "/api/project/delete"),
+                   ("POST", "/api/git/remote"), ("POST", "/api/schedules"), ("POST", "/api/schedules/run"),
+                   ("POST", "/api/artifacts/publish"), ("POST", "/api/documents/upload"))
+        for method, path in refused:
+            with self.assertRaises(runner.ApiFailure, msg=path):
+                self.hub.request("api", {"method": method, "path": path})
+        for method, path in sorted(runner.EDITOR_ROUTES):
+            self.assertEqual(self.hub.request("api", {"method": method, "path": path})["status"], 200, path)
 
     def test_the_runner_survives_a_dropped_link_and_reconnects(self):
         self.hub._drop(self.hub.link)
