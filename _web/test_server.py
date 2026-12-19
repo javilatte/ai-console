@@ -321,6 +321,14 @@ class EditorTest(unittest.TestCase):
         self.assertFalse((self.root / "_propuestas" / "mi-app").exists())  # applied: gone
         (self.root / "memoria" / "a.md").write_text("# A\n")
 
+    def test_a_proposal_folder_with_no_files_is_not_listed(self):
+        empty = self.root / "_propuestas" / "vacia" / "a" / "b"
+        empty.mkdir(parents=True)
+        self.addCleanup(lambda: shutil.rmtree(self.root / "_propuestas" / "vacia", ignore_errors=True))
+        s, r = self.call("GET", "/api/proposals")
+        self.assertEqual(s, 200)
+        self.assertNotIn("vacia", [x["name"] for x in r["sets"]])
+
     def test_a_proposal_cannot_touch_what_the_editor_cannot(self):
         self.make_proposal("mala", {
             "ok.md": "fine\n",

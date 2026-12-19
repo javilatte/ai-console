@@ -558,6 +558,8 @@ def proposals_list():
                     continue
                 try:
                     files = proposal_files(p.name)
+                    if not files:  # only empty folders: nothing to review
+                        continue
                     entry = {"name": p.name, "files": [{k: v for k, v in f.items() if k != "_data"} for f in files], "digest": proposal_digest(files)}
                 except Exception as e:  # one broken set (odd file names, ...) must not hide the others
                     msg = e.message if isinstance(e, ApiError) else "no se puede leer esta propuesta"

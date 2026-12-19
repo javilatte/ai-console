@@ -61,8 +61,9 @@ export function Proposals({ onOpenFile, onChanged, onGit }: { onOpenFile: (path:
                   </li>
                 ))}
               </ul>
+              {!usable && <p className="text-sm text-muted-foreground mb-3">Nada de esto se puede aplicar desde la web. Si ya no lo quieres, descártalo; si sí, muévelo a mano.</p>}
               <div className="flex gap-2">
-                <RichButton size="sm" color="emerald" disabled={!usable} onClick={() => apply(set)}>{refused ? `Aplicar ${usable} y dejar ${refused} fuera` : "Aplicar"}</RichButton>
+                {usable > 0 && <RichButton size="sm" color="emerald" onClick={() => apply(set)}>{refused ? `Aplicar ${usable} y dejar ${refused} fuera` : "Aplicar"}</RichButton>}
                 <GhostButton onClick={() => discard(set)}>Descartar</GhostButton>
               </div>
             </article>
