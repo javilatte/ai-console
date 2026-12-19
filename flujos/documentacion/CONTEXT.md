@@ -19,7 +19,7 @@
 3. **Revisar el texto**: si el dueño pidió simplificar, aplica la skill `simplificar-texto`. Quita el relleno (skill `unslop`).
 
 ## Outputs
-- El documento, en el repo o en `proyectos/<slug>/documentacion/`, y `{run}/documentacion.md` con las fuentes usadas.
+- El documento, en el repo o en `proyectos/<slug>/documentacion/`, Las fuentes usadas van en la respuesta.
 
 ## Check
-Una persona lee el documento. Cada afirmación de hecho tiene su fuente en `{run}/documentacion.md`.
+Una persona lee el documento. Cada afirmación de hecho tiene su fuente.

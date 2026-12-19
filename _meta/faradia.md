@@ -11,7 +11,7 @@ La propuesta del dueño: que Optimia use directamente Claude **en vez de lanzar 
 | Principios de pstack | `memoria/principios/` |
 | Instrucciones por defecto (commits, sin firmas) | `memoria/trabajo/` |
 | Corrección (pstack) | `flujos/correccion/` |
-| Evidencias de verificación | etapa 06 y `_tools/check-evidencia.py` |
+| Evidencias de verificación | paso 4 de `flujos/tarea-de-codigo/` (salida en la respuesta) |
 | Sincronización cifrada de la configuración | `_meta/sincronizacion.md` (idea de la envoltura reutilizable) |
 
 ## Qué se pierde sin servidor

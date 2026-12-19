@@ -7,10 +7,10 @@
 4. **Comprobar.** Que lo cuente con sus palabras. Si lo cuenta bien, el concepto pasa a `comprendido`. Si no, vuelve al paso 3.
 
 ## Una parada y una deuda en una tarea de código
-- **Etapa 03 (antes):** briefing y predicción. Blanda: se puede saltar sin consecuencia.
-- **Etapa 08 (después):** explicación con sus palabras. **No bloquea.** Se ofrece siempre; si no se hace, o sale `fail`, la tarea se cierra y lo no entendido queda como **deuda de conocimiento**: un concepto `nuevo` en `mapa/`, visible en `deuda.md` y en el árbol de la web. Se salda con un repaso o con «enséñame esto».
+- **Antes (paso 2):** los conceptos nuevos salen en el plan, con una predicción si el nivel lo pide. Se puede saltar sin consecuencia.
+- **Después (paso 5):** explicación con sus palabras. **No bloquea.** Se ofrece siempre; si no se hace, o sale `fail`, la tarea se cierra y lo no entendido queda como **deuda de conocimiento**: un concepto `nuevo` en `mapa/`, visible en `deuda.md` y en el árbol de la web. Se salda con un repaso o con «enséñame esto».
 
-## Rúbrica de la etapa 08
+## Rúbrica de la comprensión
 Tres preguntas, valoradas `sólido`, `parcial` o `falta`:
 1. ¿Qué hace y por qué? (no solo qué)
 2. ¿Qué pasaría si cambia X? (predicción)

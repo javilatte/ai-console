@@ -8,7 +8,7 @@ license: MIT
 
 1. Lee `AGENTS.md` y `CONTEXT.md` en la raíz del workspace (`$OPTIMIA_HOME`; por defecto `~/Documents/Optimia`).
 2. Identifica el proyecto. Lee `proyectos/<slug>/PROYECTO.md`. Si no existe, ofrece darlo de alta con la skill `nuevo-proyecto`.
-3. Abre `flujos/tarea-de-codigo/CONTEXT.md` y sigue sus etapas en orden. Cada etapa tiene su contrato.
-4. **No escribas código** hasta que el dueño apruebe el plan en la etapa 02.
-5. Ofrece la etapa 08 (comprensión) antes de cerrar, pero no bloquees la tarea si el dueño no quiere o no puede: lo pendiente queda como deuda de conocimiento (`aprendizaje/`).
+3. Abre `flujos/tarea-de-codigo/CONTEXT.md` y sigue sus pasos en orden, en la conversación. No escribas archivos de notas.
+4. **No escribas código** hasta que el dueño apruebe el plan (paso 2).
+5. Ofrece la comprensión (paso 5) antes de cerrar, pero no bloquees la tarea si el dueño no quiere o no puede: lo pendiente queda como deuda de conocimiento (`aprendizaje/`).
 6. Los commits siguen `memoria/trabajo/commits.md`: sin atribución a una IA.

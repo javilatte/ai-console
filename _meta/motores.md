@@ -36,5 +36,5 @@ Una etapa carga solo su contrato, su rol y sus entradas, menos de unos 8.000 tok
 | `confidencial` (empresa) | **solo local o el aprobado por la empresa** (`seguridad.md`) |
 
 ## Con un modelo local, conviene
-- Mantener la etapa 02 y la 08 con el modelo más capaz y con tu revisión.
-- Pedir más pruebas en la etapa 06: un modelo pequeño se equivoca más en silencio.
+- Planear (paso 2) y comprobar la comprensión (paso 5) con el modelo más capaz y con tu revisión.
+- Pedir más pruebas al verificar (paso 4): un modelo pequeño se equivoca más en silencio.

@@ -1,8 +1,8 @@
 # Niveles de exigencia
 
-Se fija en `proyectos/<slug>/PROYECTO.md` (`aprendizaje:`) y se puede cambiar por tarea en `_templates/tarea.md`.
+Se fija en `proyectos/<slug>/PROYECTO.md` (`aprendizaje:`). El dueño puede cambiarlo para una tarea diciéndolo.
 
-| Nivel | Etapa 03 (briefing) | Etapa 08 (comprensión) | Cuándo |
+| Nivel | Conceptos en el plan (paso 2) | Comprensión (paso 5) | Cuándo |
 |---|---|---|---|
 | `estricto` | sí, hasta tres conceptos | sí, se ofrece | proyectos que quiere dominar, código que no domina |
 | `normal` | solo conceptos nuevos | sí, se ofrece | por defecto |

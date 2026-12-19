@@ -10,7 +10,6 @@ Scripts sin dependencias (`python3` y `bash`). Se ejecutan desde la raíz: `pyth
 | `render-agents.py` | traduce `agentes/` al formato de Claude Code |
 | `aprendizaje.py` | mapa de conceptos y cola de repaso |
 | `ste-check.py` | avisa de lo medible de Simplified Technical English |
-| `check-evidencia.py` | comprueba que un veredicto de verificación tiene comandos que lo respaldan |
 | `sync.sh` | sincroniza con el remoto |
 | `install.sh` | enlaza las skills en las carpetas de tu IA (`--apply` para hacerlo) |
 | `nuevo-proyecto.sh` | da de alta un proyecto |

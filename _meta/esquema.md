@@ -8,7 +8,6 @@ Texto en markdown con cabecera YAML sencilla (`clave: valor`).
 | Agente | `agentes/*.md` | `nombre`, `titulo`, `acceso: leer \| editar`, `razonamiento: alto \| medio \| bajo`, `principios`, `skills` |
 | Proyecto | `proyectos/<slug>/PROYECTO.md` | `slug`, `nombre`, `tipo`, `clasificacion`, `estado`, `repo` (`remoto`, `id`), `producto`, `aprendizaje` |
 | ADR | `proyectos/<slug>/decisiones/NNNN-*.md` | `estado`, `fecha` |
-| Tarea | `proyectos/<slug>/tareas/<run>/tarea.md` | `tipo`, `proyecto`, `clase`, `estado`, `aprendizaje`, `creada` |
 | Concepto | `aprendizaje/mapa/*.md` | `tipo`, `estado`, `visto`, `revisar`, `intervalo`, `origen` |
 | Skill | `skills/<nombre>/SKILL.md` | `name` (igual que la carpeta), `description` |
 

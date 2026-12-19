@@ -123,7 +123,7 @@ def _fill_card(card, slug, name, kind, what, level, remote):
     text = text.replace("remoto: {URL del repositorio o «ninguno»}", f"remoto: {remote or 'ninguno'}")
     text = text.replace("producto: si | no", "producto: no")
     text = text.replace("aprendizaje: normal", f"aprendizaje: {level}")
-    text = text.replace("{Una frase: qué es.}", what or "Pendiente de describir.")
+    text = text.replace("{Una frase: qué es y para quién.}", what or "Pendiente de describir.")
     card.write_text(text)
 
 

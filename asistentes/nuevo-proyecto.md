@@ -17,11 +17,10 @@ Un trabajo: dejar un proyecto recién creado listo para empezar a trabajar en é
 ## Qué dejas
 En el proyecto (puedes escribir ahí):
 - `README.md` corto con lo que es y cómo se arranca.
-- `AGENTS.md` con las reglas del proyecto y los comandos de la pregunta 3, en 20 líneas como máximo. Empieza por una línea que apunte a las reglas del dueño solo si ya existen en el repo.
+- `CLAUDE.md` con las reglas del proyecto y los comandos de las preguntas 3 y 4, en 20 líneas como máximo. Incluye la regla de Markdown de `AGENTS.md` del dueño y enlaza `GLOSSARY.md` si existe.
 
 En Optimia, como **propuesta** en `_propuestas/<slug>/` con las rutas finales:
-- `proyectos/<slug>/PROYECTO.md` rellenado (nivel de `aprendizaje` incluido).
-- `proyectos/<slug>/contexto.md`, `tecnico.md` y `despliegue.md` con lo contestado.
+- `proyectos/<slug>/PROYECTO.md` rellenado: qué es y para quién, y el nivel de `aprendizaje`.
 
 ## Al terminar
 Resume en cinco líneas lo que dejaste y dile que revise y aplique las propuestas con el botón «Propuestas». No hagas commit ni push si no lo pide.

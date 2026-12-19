@@ -16,9 +16,8 @@ Objetivo: el mismo Optimia en cada equipo del dueño, sin perder cambios y sin q
 | Se sincroniza | No se sincroniza |
 |---|---|
 | `AGENTS.md`, `CONTEXT.md`, `memoria/`, `skills/`, `agentes/`, `flujos/`, `_meta/`, `_tools/`, `_templates/`, `_sync/` | `_local/` (rutas del equipo, motores) |
-| `aprendizaje/` (notas, lagunas, deuda) | índices y colas **generados** (`_index.md`, `cola.md`, `deuda.md`) |
-| `proyectos/<slug>/` (ficha, contexto, ADR, hitos) | `.claude/agents/` (se regenera) |
-| | `proyectos/*/tareas/*/evidencia/` (pesada) |
+| `aprendizaje/` (mapa de conceptos) | índices y colas **generados** (`_index.md`, `cola.md`, `deuda.md`) |
+| `proyectos/<slug>/` (ficha y ADR) | `.claude/agents/` (se regenera) |
 | | `proyectos/empresa/` (otro repo) |
 
 ## Cómo se evitan los conflictos

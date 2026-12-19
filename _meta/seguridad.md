@@ -17,7 +17,7 @@ Este workspace sabe cómo trabajas, qué proyectos llevas y qué sabes y no sabe
 
 ## Proyectos de empresa
 1. **Separados.** Un proyecto confidencial vive en otro repo privado montado en `proyectos/empresa/<slug>/`. Este repo lo ignora (`.gitignore`). Un `git push` de Optimia no puede subirlo.
-2. **Motor aprobado.** Antes de trabajar en él, comprueba la política de IA de la empresa. Si no autoriza un proveedor externo, el motor es un **modelo local** (`motores.md`). El triaje (etapa 01) lo comprueba y para si no.
+2. **Motor aprobado.** Antes de trabajar en él, comprueba la política de IA de la empresa. Si no autoriza un proveedor externo, el motor es un **modelo local** (`motores.md`). El primer paso de una tarea de código lo comprueba y para si no.
 3. **Ni memoria personal.** No copies datos confidenciales a `memoria/` ni a `aprendizaje/`. Los conceptos aprendidos se anotan en general («cómo funciona X»), sin datos del cliente.
 4. **Acceso.** El remoto de ese repo lo decide la empresa o una cuenta suya. Sin tokens en el repo.
 

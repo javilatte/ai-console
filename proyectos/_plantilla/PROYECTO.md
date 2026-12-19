@@ -12,13 +12,8 @@ aprendizaje: normal
 ---
 # {Nombre}
 
-{Una frase: qué es.}
+{Una frase: qué es y para quién.}
 
-- Contexto: `contexto.md`
-- Técnico: `tecnico.md`
-- Despliegue: `despliegue.md`
-- Decisiones: `decisiones/`
-- Hitos: `hitos.md`
-- Reutilización: `reutilizacion.md`
+Decisiones: `decisiones/` (un ADR por decisión difícil de explicar, con `memoria/plantillas/adr.md`). Cómo se compila, se prueba y se despliega está en el repo (`CLAUDE.md` o `AGENTS.md`), no aquí.
 
 La ruta del repo en este equipo está en `_local/rutas.toml` bajo `{slug}`.

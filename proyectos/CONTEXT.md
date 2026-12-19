@@ -1,19 +1,13 @@
 # Proyectos
 
-Una carpeta por proyecto, personal o de empresa. **El código no está aquí**: vive en su repo. Aquí está lo que el repo no debe o no puede contener: el contexto, cómo se despliega, las decisiones, las fechas, las plantillas de documentación y lo que se aprendió.
+Una carpeta por proyecto, personal o de empresa. **El código no está aquí**: vive en su repo. Aquí solo está lo que el repo no debe o no puede contener: la ficha y las decisiones. Lo demás (cómo se compila, se prueba y se despliega, qué hace cada pieza) lo dicen el código, los tests y el `CLAUDE.md` del repo.
 
 ## Qué hay en cada proyecto
 | Archivo | Contiene |
 |---|---|
-| `PROYECTO.md` | ficha: tipo, clasificación, dónde está el repo, nivel de aprendizaje |
-| `contexto.md` | qué es, para quién, por qué existe |
-| `tecnico.md` | qué hay a nivel técnico: lenguajes, piezas, cómo se prueba |
-| `despliegue.md` | cómo se lleva a producción y a quién avisar |
-| `decisiones/` | ADR: las decisiones de arquitectura, una por archivo |
-| `hitos.md` | fechas de entrega y versiones |
-| `reutilizacion.md` | dónde sirve esto en otros proyectos, si es un producto |
-| `documentacion/` | plantillas y documentos propios del proyecto |
-| `tareas/` | una carpeta por tarea (ejecuciones de `flujos/`) |
+| `PROYECTO.md` | ficha: qué es, tipo, clasificación, dónde está el repo, nivel de aprendizaje |
+| `decisiones/` | ADR cortos: fecha, decisión y motivo, uno por archivo |
+| `documentacion/` | solo si el proyecto tiene plantillas de documentos propias |
 
 ## La ruta del repo
 Cada equipo guarda el repo en un sitio distinto, así que **la ruta local no está en la ficha**: está en `_local/rutas.toml`, que no se sincroniza. La ficha guarda el remoto (URL) y un identificador.

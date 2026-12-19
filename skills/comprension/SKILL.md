@@ -11,5 +11,5 @@ Lee `aprendizaje/protocolo.md` y sigue el ciclo: **medir, predecir, explicar, co
 - Pregunta solo por conceptos que no están como `comprendido` en `aprendizaje/mapa/`.
 - Un briefing cabe en una página. Como máximo tres preguntas.
 - La comprobación final pide al dueño que lo explique con sus palabras (skill `in-your-own-words`). No le des la respuesta antes de que lo intente.
-- Registra el resultado en `{run}/08-comprension.md` y actualiza `aprendizaje/` con `python3 -I _tools/aprendizaje.py`.
+- Registra el resultado solo en el mapa, con `python3 -I _tools/aprendizaje.py`. No escribas un archivo de la sesión.
 - Si el dueño decide saltarlo, no insistas: apunta los conceptos como `nuevo` (`python3 -I _tools/aprendizaje.py add … --estado nuevo`) y regenera la deuda con `… debt`. Sin reproches.
