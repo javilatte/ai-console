@@ -65,27 +65,24 @@ En portal-host, el registro del portal dirá `runner connected from 100.64.0.11`
 5. El portal ya trae su propia barrera (usuario, contraseña, TOTP), así que entran dos puertas distintas: Access y el login.
 
 ## 6. Probar
-Desde el móvil, con datos y sin la wifi de casa: `https://ai.example.com` → Access → login → *Consolas* → *Nueva*. La primera vez, Claude pedirá iniciar sesión dentro de la consola: lo tecleas tú.
+Desde el móvil, con datos y sin la wifi de casa: `https://ai.example.com` → Access → login → abre un archivo, «Editar», cambia algo y «Guardar». Debe decir «Guardado y subido», y el commit aparece en el remoto.
 
 ## 7. Equipo del trabajo (una sola máquina, como servicio)
 Aquí no hay portal ni ejecutor separados: todo en un proceso (`--role both`), solo en `127.0.0.1`, con sus propios usuarios y claves en `_local/portal` (que no se sincroniza con casa). El código de la empresa no pasa por casa.
 
-1. Trae Optimia con Git (`_sync/portal-host-remoto.md`) o copia la carpeta. Instala `tmux`, `bubblewrap` (aislamiento de las consolas) y `claude`. Opcional, para los avisos: `python3-cryptography`.
+1. Trae Optimia con Git (`_sync/portal-host-remoto.md`) o copia la carpeta. Solo hace falta Python 3.11+ y Git.
 2. `cp _sync/rutas.example.toml _local/rutas.toml` y pon dónde están los repos del trabajo.
 3. `python3 -I _tools/preflight.py work` (comprueba, no cambia nada).
 4. **Un solo comando:** `_tools/install-service.sh`
    - Crea tu usuario si no hay (la contraseña y el código los tecleas tú), escribe la unidad de usuario con las rutas de esta carpeta, la arranca, activa el arranque sin sesión abierta y comprueba que responde en `http://127.0.0.1:4747`.
-   - Sin `bwrap` (no te dejan instalarlo): `_tools/install-service.sh --no-sandbox`. Las consolas correrán como tú y verán todo tu home; solo vale en localhost.
-   - Otro puerto: `--port 4800`. Estado: `--status`. Quitarlo: `--uninstall` (tus datos en `_local/` se quedan). En macOS usa launchd (sin `bwrap`, siempre con `--no-sandbox`); está escrito pero sin probar en un Mac.
-5. Para actualizar: `git pull` y repite `_tools/install-service.sh`. **Reiniciar no mata las consolas abiertas**: viven en tmux, fuera del servicio (`KillMode=process`, y la unidad no lleva `PrivateTmp` a propósito).
-6. Como app: en Chrome o Edge, menú ⋮ → «Instalar AI Console» (o «Avisos y app» dentro de la web). Los avisos llevan texto genérico («Una consola necesita tu atención»): nunca nombran tus consolas ni tareas, porque pasan por el servicio de notificaciones del navegador. Si la red de la empresa lo bloquea, la web sigue marcando «Te espera» en la lista y un número en la pestaña.
+   - Otro puerto: `--port 4800`. Estado: `--status`. Quitarlo: `--uninstall` (tus datos en `_local/` se quedan). En macOS usa launchd; está escrito pero sin probar en un Mac.
+5. Para actualizar: `git pull` y repite `_tools/install-service.sh`. La web ya viene compilada en `_web/static/`: no hace falta Node.
 
 ## Si algo va mal
 | Problema | Qué hacer |
 |---|---|
 | La web dice "el ejecutor no está conectado" | Runner-host apagado o `optimia-runner` parado: `systemctl --user status optimia-runner` |
 | Sospecho de la clave del enlace | Para el ejecutor, borra la clave en los dos lados, crea otra y repite el paso 2 |
-| Sospecho de una cuenta de Claude | Cierra sesión de esa cuenta en claude.ai y borra `_local/runner/cuentas/<nombre>` |
 | Sospecho del portal | `systemctl --user stop optimia-portal` en portal-host y desactiva la app en Cloudflare Access |
 | Un usuario sobra | `python3 -I _tools/portal-user.py remove <usuario>` en portal-host (sus sesiones terminan) |
 | Quiero ver quién entró | `python3 -I _tools/portal-user.py log 50` en portal-host |
