@@ -31,3 +31,6 @@ proyectos/empresa/
 __pycache__/
 *.swp
 .DS_Store
+
+# The web interface sources: dependencies are installed, never committed (the build in _web/static is)
+_web/ui/node_modules/

@@ -97,13 +97,19 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/tree", session=False, headers={"Cookie": "optimia_session=forged"})[0], 401)
         self.assertEqual(self.call("GET", "/api/tree")[0], 200)
 
-    def test_the_vendored_font_is_served_with_its_type(self):
+    def test_the_built_page_and_its_fonts_are_served_from_here(self):
         port = self.srv.server_address[1]
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/vendor/inter/inter-latin-wght-normal.woff2", headers={"Host": f"127.0.0.1:{port}"})
+        static = Path(server.STATIC)
+        fonts = sorted(static.glob("assets/Geist*.woff2"))
+        self.assertTrue(fonts, "build the interface first: cd _web/ui && npm run build")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/assets/{fonts[0].name}", headers={"Host": f"127.0.0.1:{port}"})
         with urllib.request.urlopen(req) as r:
             body = r.read()
             self.assertEqual(r.headers["Content-Type"], "font/woff2")
         self.assertEqual(body[:4], b"wOF2")
+        page = (static / "index.html").read_text()
+        self.assertNotRegex(page, r"<script(?![^>]*\bsrc=)")  # no inline script: the CSP allows only files from here
+        self.assertNotRegex(page, r"(src|href)=\"(https?:)?//")  # nothing loaded from another site
 
     def test_write_needs_the_csrf_token(self):
         s, _ = self.call("POST", "/api/new", {"path": "csrf.md"}, headers={"X-CSRF": "wrong"})

@@ -41,7 +41,7 @@ def folders():
 
 def current():
     pins = {name: digest(d) for name, d in folders()}
-    for extra in ("agentes/ecc", "comandos/ecc", "_web/static/vendor"):  # bundled third-party agents and commands, pinned as one block
+    for extra in ("agentes/ecc", "comandos/ecc"):  # bundled third-party agents and commands, pinned as one block
         if (ROOT / extra).is_dir():
             pins[extra] = digest(ROOT / extra)
     return pins

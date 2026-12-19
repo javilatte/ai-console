@@ -63,9 +63,7 @@ AI_TRAILER_RE = re.compile(r"co-authored-by|claude|anthropic|generated with|🤖
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2"}
 
 
-PAGE_CSP = "default-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-# Artifacts are pages written by an AI. `sandbox` without allow-same-origin gives each one an opaque origin: its scripts can
-# run, but cannot read this site's cookies or call its API, and cannot open forms, popups or other sites' resources.
+PAGE_CSP = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 
 class ApiError(Exception):
