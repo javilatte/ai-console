@@ -65,7 +65,7 @@ Desde el móvil, con datos y sin la wifi de casa: `https://ai.example.com` → A
 
 ## 6. Equipo del trabajo (en local)
 Igual, sin túnel: todo en `127.0.0.1`, con sus propios usuarios en `_local/portal` (que no se sincroniza con casa). El código de la empresa no pasa por casa.
-1. Trae tu carpeta con Git (`git clone`). Solo hace falta Python 3.11+ y Git.
+1. Trae tu carpeta con Git. Lo más corto: el prompt de «Set up another computer» del `README.md`, que hace los pasos 1 y 2 y la sincronización. Solo hace falta Python 3.11+, Git y `gh`.
 2. `cp _sync/rutas.example.toml <carpeta>/_local/rutas.toml` y pon dónde están los repos del trabajo.
 3. `_tools/install-service.sh --home <carpeta>`: crea tu usuario si no hay (lo tecleas tú), instala y arranca. Otro puerto: `--port 4800`. Estado: `--status`. Quitarlo: `--uninstall` (tus datos en `_local/` se quedan). En macOS usa launchd; está escrito pero sin probar en un Mac.
 

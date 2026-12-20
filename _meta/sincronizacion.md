@@ -47,10 +47,7 @@ systemctl --user enable --now optimia-sync.timer
 ```
 
 ## Un equipo nuevo
-1. `git clone <remoto> ~/Documents/Optimia`
-2. `bash _tools/install.sh` (muestra qué haría; `--apply` lo hace).
-3. Crear `_local/rutas.toml` copiando `_sync/rutas.example.toml`.
-4. `python3 -I _tools/check.py`.
+Pega en una IA que ejecute comandos el prompt de «Set up another computer» del `README.md`: busca tu carpeta entre tus repos de `gh`, te pregunta cuál es, la clona junto al producto y deja la sincronización cada 15 minutos.
 
 
 ## Remoto actual

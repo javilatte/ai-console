@@ -1,9 +1,11 @@
 [Unit]
-Description=Optimia: sync the workspace with its remote
+Description=AI Console: sync the folder with its remote
 
 [Service]
+# The product and your folder, if you cloned them elsewhere
+Environment=AICONSOLE_HOME=%h/Documents/Optimia
 Type=oneshot
-ExecStart=%h/Documents/Optimia/_tools/sync.sh
+ExecStart=%h/Documents/ai-console/_tools/sync.sh
 Nice=10
 NoNewPrivileges=yes
 TimeoutStartSec=300

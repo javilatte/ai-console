@@ -2,7 +2,7 @@
 # Installs AI Console as a user service on THIS computer: login, editor and folder together.
 #
 #   _tools/install-service.sh                          install and start (Linux: systemd --user; macOS: launchd)
-#   _tools/install-service.sh --home ~/optimia-workspace   your folder (default: $AICONSOLE_HOME, else this one)
+#   _tools/install-service.sh --home ~/workspace            your folder (default: $AICONSOLE_HOME, else this one)
 #   _tools/install-service.sh --public-host ai.example.com behind a tunnel on this computer (Cloudflare): Secure cookies
 #   _tools/install-service.sh --port 4800              another port (default 4747)
 #   _tools/install-service.sh --status                 is it running? where is it?
