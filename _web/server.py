@@ -40,6 +40,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auth  # noqa: E402
 import layers  # noqa: E402
+import sync as syncmod  # noqa: E402
 import webauthn  # noqa: E402
 
 PRODUCT = layers.PRODUCT  # this repo: flows, agents, skills, assistants, tools
@@ -424,7 +425,16 @@ def saved(change, paths, verb):
     return {**result, "committed": committed, "git": state}
 
 
-def git_diff(rel):
+def git_diff(rel, commit=None):
+    """Working-tree diff of a path, or the diff one accepted sync batch made to it."""
+    if commit:
+        if not re.fullmatch(r"[0-9a-f]{7,64}", str(commit)):
+            raise ApiError(400, "commit no válido")
+        p = resolve(rel, must_exist=False)
+        code, out = run(["git", "show", "--format=", "--no-ext-diff", str(commit), "--", rel_of(p)])
+        if code != 0:
+            raise ApiError(404, "ese commit no está en este servidor")
+        return {"diff": (out or "(sin cambios en ese lote)")[:60_000], "commit": str(commit), "path": rel_of(p)}
     p = resolve(rel)
     code, out = run(["git", "diff", "HEAD", "--", rel_of(p)])
     if not out:
@@ -546,8 +556,52 @@ def proposal_digest(files):
     return sha("\n".join(f"{f['path']}\0{f['sha']}\0{f['error']}" for f in files).encode("utf-8", "surrogateescape"))
 
 
-def proposals_list():
+PROPOSAL_STALE_DAYS = 14  # captured but never reviewed is another way of losing it
+
+
+def proposal_meta(state):
+    """Origin metadata the sync API kept apart from the sets, newest entry per name."""
+    if state is None:
+        return {}
+    try:
+        entries = json.loads((state.portal_dir / "propuestas.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return {e["name"]: e for e in entries if isinstance(e, dict) and e.get("name")}
+
+
+def _proposal_meta_write(state, entries):
+    state.portal_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = state.portal_dir / f".propuestas.{secrets.token_hex(4)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(entries[-200:], fh, ensure_ascii=False)
+    os.replace(tmp, state.portal_dir / "propuestas.json")
+
+
+def proposal_meta_add(state, entry):
+    try:
+        entries = json.loads((state.portal_dir / "propuestas.json").read_text())
+    except (OSError, ValueError):
+        entries = []
+    entries.append(entry)
+    _proposal_meta_write(state, entries)
+
+
+def proposal_meta_drop(state, name):
+    if state is None:
+        return
+    try:
+        entries = json.loads((state.portal_dir / "propuestas.json").read_text())
+    except (OSError, ValueError):
+        return
+    _proposal_meta_write(state, [e for e in entries if e.get("name") != name])
+
+
+def proposals_list(state=None, now=None):
     root = ROOT / "_propuestas"
+    meta = proposal_meta(state)
+    now = int(time.time() if now is None else now)
     sets, notes = [], []
     if root.is_dir():
         for p in sorted(root.iterdir())[:200]:
@@ -560,10 +614,20 @@ def proposals_list():
                     files = proposal_files(p.name)
                     if not files:  # only empty folders: nothing to review
                         continue
-                    entry = {"name": p.name, "files": [{k: v for k, v in f.items() if k != "_data"} for f in files], "digest": proposal_digest(files)}
+                    origin = meta.get(p.name, {})
+                    born = int(origin.get("t") or p.stat().st_mtime)
+                    age_days = max(0, (now - born) // 86400)
+                    entry = {"name": p.name, "files": [{k: v for k, v in f.items() if k != "_data"} for f in files],
+                             "digest": proposal_digest(files), "origin": origin or None,
+                             "age_days": age_days, "stale": age_days >= PROPOSAL_STALE_DAYS}
                 except Exception as e:  # one broken set (odd file names, ...) must not hide the others
                     msg = e.message if isinstance(e, ApiError) else "no se puede leer esta propuesta"
-                    entry = {"name": p.name, "files": [{"path": "(propuesta)", "status": "", "error": msg, "sensitive": False, "sha": ""}], "digest": ""}
+                    origin = meta.get(p.name, {})
+                    born = int(origin.get("t") or p.stat().st_mtime)
+                    age_days = max(0, (now - born) // 86400)
+                    entry = {"name": p.name, "files": [{"path": "(propuesta)", "status": "", "error": msg, "sensitive": False, "sha": ""}],
+                             "digest": "", "origin": origin or None, "age_days": age_days,
+                             "stale": age_days >= PROPOSAL_STALE_DAYS}
                 sets.append(entry)
             elif p.is_file() and p.suffix == ".md" and p.name != "CONTEXT.md":
                 notes.append(p.name)
@@ -613,7 +677,196 @@ def knowledge():
         raise ApiError(500, "el mapa de conceptos no es válido", output=out[-400:])
 
 
-def editor_route(method, path, q, body):
+# ----- ideas: captured in conversation, incorporated only as a reviewable proposal -----
+
+IDEA_STATES = ("nueva", "en-revision", "aceptada", "descartada", "incorporada")
+
+
+def _idea_slug(title):
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
+    return slug
+
+
+def _frontmatter(text):
+    """Flat key: value fields of a leading --- block, plus the body after it."""
+    if not text.startswith("---\n"):
+        return {}, text
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        return {}, text
+    fields = {}
+    for line in text[4:end].splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
+    return fields, text[end + 5:]
+
+
+def _idea_text(title, text, project, origin, scope):
+    lines = ["---", f"titulo: {title}", "estado: nueva", f"ambito: {scope}"]
+    if project:
+        lines.append(f"proyecto: {project}")
+    lines += [f"origen: {origin}", f"fecha: {time.strftime('%Y-%m-%d')}", "---", "", f"# {title}", "", text.strip(), ""]
+    return "\n".join(lines)
+
+
+def ideas_list():
+    base = ROOT / "ideas"
+    out = []
+    if base.is_dir() and not base.is_symlink():
+        for p in sorted(base.glob("*.md"), reverse=True)[:200]:
+            if p.is_symlink() or not p.is_file():
+                continue
+            try:
+                fields, body = _frontmatter(p.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                continue
+            out.append({"path": rel_of(p), "title": fields.get("titulo") or p.stem,
+                        "estado": fields.get("estado") if fields.get("estado") in IDEA_STATES else "nueva",
+                        "proyecto": fields.get("proyecto", ""), "origen": fields.get("origen", ""),
+                        "ambito": fields.get("ambito", "personal"), "fecha": fields.get("fecha", ""),
+                        "text": body.strip()[:2000]})
+    return {"ideas": out, "states": list(IDEA_STATES)}
+
+
+def _set_idea_state(rel, estado):
+    if estado not in IDEA_STATES:
+        raise ApiError(400, "estado de idea no válido")
+    p = resolve(rel)
+    if rel_of(p).split("/")[0] != "ideas" or p.suffix != ".md" or not p.is_file():
+        raise ApiError(400, "esa ruta no es una idea")
+    fields, body = _frontmatter(p.read_text(encoding="utf-8"))
+    fields["estado"] = estado
+    order = ["titulo", "estado", "ambito", "proyecto", "origen", "fecha"]
+    head = ["---"] + [f"{k}: {fields[k]}" for k in order if fields.get(k)] + \
+           [f"{k}: {v}" for k, v in fields.items() if k not in order] + ["---", ""]
+    p.write_text("\n".join(head) + body.lstrip("\n"), encoding="utf-8")
+    return {"path": rel_of(p), "estado": estado}
+
+
+def idea_incorporate(state, rel, target):
+    """An accepted idea becomes a proposal over the project plan. The plan is never edited here."""
+    p = resolve(rel)
+    if rel_of(p).split("/")[0] != "ideas" or not p.is_file():
+        raise ApiError(400, "esa ruta no es una idea")
+    fields, body = _frontmatter(p.read_text(encoding="utf-8"))
+    if fields.get("estado") not in ("aceptada", "en-revision", "nueva"):
+        raise ApiError(409, "solo una idea aceptada (o en revisión) se incorpora a un plan")
+    if not isinstance(target, str) or not target:
+        raise ApiError(400, "di a qué plan va la idea (ruta destino)")
+    dest = resolve(target, must_exist=False)
+    target_rel = rel_of(dest)
+    if target_rel.split("/")[0] in PROPOSAL_REFUSED or _tool_config(target_rel) or is_third_party(dest):
+        raise ApiError(403, "ese destino no se puede cambiar desde una propuesta")
+    if dest.suffix not in EDIT_SUFFIXES:
+        raise ApiError(400, "el plan destino tiene que ser un archivo de conocimiento")
+    title = fields.get("titulo") or p.stem
+    current = dest.read_text(encoding="utf-8") if dest.is_file() else f"# {dest.stem}\n"
+    addition = f"\n\n## Idea incorporada: {title}\n\n{body.strip()}\n\n_Idea original: `{rel_of(p)}`._\n"
+    if title in current:
+        raise ApiError(409, "ese plan ya menciona esta idea")
+    slug = _idea_slug(title)
+    name, base, suffix = f"idea-{slug}", ROOT / "_propuestas" / f"idea-{slug}", 2
+    while base.exists():
+        name = f"idea-{slug}-{suffix}"
+        base = ROOT / "_propuestas" / name
+        suffix += 1
+    staged = base / target_rel
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    staged.write_text(current.rstrip("\n") + addition, encoding="utf-8")
+    if state is not None:
+        proposal_meta_add(state, {"name": name, "device": "consola", "profile": "propio",
+                                  "title": f"Idea: {title}", "reason": "incorporar al plan como propuesta revisable",
+                                  "scopes": ["personal"], "files": [target_rel], "idea": rel_of(p),
+                                  "t": int(time.time())})
+    return {"proposal": name, "target": target_rel, "idea": rel_of(p)}
+
+
+def apply_proposal(state, name, digest, skip=False):
+    """Apply a set; an idea proposal marks its idea incorporated in the same commit."""
+    result = proposal_apply(name, digest, skip)
+    origin = proposal_meta(state).get(name, {})
+    idea = origin.get("idea")
+    if idea and (ROOT / idea).is_file():
+        _set_idea_state(idea, "incorporada")
+        result["applied"] = result["applied"] + [idea]
+        result["idea"] = idea
+    proposal_meta_drop(state, name)
+    return result
+
+
+# ----- device panel: the owner controls every client from the console -----
+
+def devices_panel(state):
+    if state is None:
+        raise ApiError(503, "sincronización no disponible")
+    now = time.time()
+    sessions = []
+    for sid, s in list(state.sessions.items()):
+        if s["expires"] < now:
+            state.sessions.pop(sid, None)
+            continue
+        device = state.devices.get(s["device"]) or {}
+        sessions.append({"device": device.get("name", "?"), "profile": device.get("profile", ""),
+                         "created": int(s["created"]), "last": int(s["last"]),
+                         "expires": int(s["expires"]), "client": s.get("client", "")})
+    activity = list(reversed(state.activity.read(200)))
+    return {"devices": state.devices.list(), "sessions": sessions, "activity": activity,
+            "projects": {"personal": state.registry.personal(), "empresa": state.registry.empresa(),
+                         "pending": state.registry.pending()},
+            "profiles": list(syncmod.PROFILES)}
+
+
+def _device_action(state, body, action):
+    if state is None:
+        raise ApiError(503, "sincronización no disponible")
+    name = str(body.get("name") or "").strip().lower()
+    try:
+        if action == "create":
+            profile = body.get("profile")
+            if profile not in syncmod.PROFILES:
+                raise ApiError(400, "el perfil es obligatorio: propio o empresa, sin defecto")
+            ttl = body.get("ttl_days")
+            if ttl is None:
+                ttl = 90 if profile == "propio" else 30
+            if not isinstance(ttl, int) or not 1 <= ttl <= 3650:
+                raise ApiError(400, "la caducidad va en días, de 1 a 3650")
+            record, token = state.devices.create(name, profile, ttl_days=ttl)
+            return 201, {"device": record, "token": token,
+                         "aviso": "Este token se enseña una sola vez. Tecéalo en el equipo; en el servidor solo queda su hash."}
+        if action == "rotate":
+            record, token = state.devices.rotate(name)
+            _kill_sessions(state, record["id"])
+            return 200, {"device": record, "token": token,
+                         "aviso": "Token nuevo, enseñado una sola vez. El anterior y las sesiones abiertas han muerto."}
+        if action == "revoke":
+            record = state.devices.revoke(name)
+            _kill_sessions(state, record["id"])
+            return 200, {"device": record}
+        if action == "disable":
+            record = state.devices.set_disabled(name, body.get("disabled") is True)
+            if record["disabled"]:
+                _kill_sessions(state, record["id"])
+            return 200, {"device": record}
+        if action == "expiry":
+            ttl = body.get("ttl_days")
+            if ttl is not None and (not isinstance(ttl, int) or not 1 <= ttl <= 3650):
+                raise ApiError(400, "la caducidad va en días, de 1 a 3650, o null para nunca")
+            return 200, {"device": state.devices.set_expiry(name, ttl)}
+    except KeyError:
+        raise ApiError(404, "ese dispositivo no existe")
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    raise ApiError(404, "unknown route")
+
+
+def _kill_sessions(state, device_id):
+    for sid in [sid for sid, s in state.sessions.items() if s["device"] == device_id]:
+        state.sessions.pop(sid, None)
+
+
+
+def editor_route(method, path, q, body, state=None):
     """The routes that read and change the folder."""
     route = (method, path)
     if route == ("GET", "/api/tree"):
@@ -625,7 +878,13 @@ def editor_route(method, path, q, body):
     if route == ("GET", "/api/knowledge"):
         return 200, knowledge()
     if route == ("GET", "/api/proposals"):
-        return 200, proposals_list()
+        return 200, proposals_list(state)
+    if route == ("GET", "/api/devices"):
+        return 200, devices_panel(state)
+    if route == ("GET", "/api/devices/diff"):
+        return 200, git_diff(q.get("path", ""), q.get("commit"))
+    if route == ("GET", "/api/ideas"):
+        return 200, ideas_list()
     if route == ("GET", "/api/git/status"):
         return 200, git_status()
     if route == ("GET", "/api/git/diff"):
@@ -643,16 +902,42 @@ def editor_route(method, path, q, body):
         rel = body.get("path")
         return 200, saved(lambda: delete_file(rel), lambda r: [r["path"]], "remove")
     if route == ("POST", "/api/proposals/apply"):
-        return 200, saved(lambda: proposal_apply(body.get("name"), body.get("digest"), body.get("skip") is True), lambda r: r["applied"], "apply")
+        return 200, saved(lambda: apply_proposal(state, body.get("name"), body.get("digest"), body.get("skip") is True), lambda r: r["applied"], "apply")
     if route == ("POST", "/api/proposals/discard"):
-        return 200, proposal_discard(body.get("name"))
+        result = proposal_discard(body.get("name"))
+        proposal_meta_drop(state, body.get("name"))
+        return 200, result
+    if route and route[0] == "POST" and route[1] in ("/api/devices/create", "/api/devices/rotate",
+                                                     "/api/devices/revoke", "/api/devices/disable", "/api/devices/expiry"):
+        return _device_action(state, body, route[1].rsplit("/", 1)[1])
+    if route == ("POST", "/api/projects/decide"):
+        if state is None:
+            raise ApiError(503, "sincronización no disponible")
+        try:
+            slug = state.registry.decide(str(body.get("slug") or ""), body.get("scope"))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        return 200, {"slug": slug, "scope": body.get("scope"), "projects": devices_panel(state)["projects"]}
+    if route == ("POST", "/api/projects/remove"):
+        if state is None:
+            raise ApiError(503, "sincronización no disponible")
+        try:
+            state.registry.remove(str(body.get("slug") or "").strip().lower())
+        except KeyError:
+            raise ApiError(404, "ese proyecto no está registrado")
+        return 200, {"projects": devices_panel(state)["projects"]}
+    if route == ("POST", "/api/ideas/state"):
+        rel = body.get("path")
+        return 200, saved(lambda: _set_idea_state(rel, body.get("estado")), lambda r: [r["path"]], "update")
+    if route == ("POST", "/api/ideas/incorporate"):
+        return 201, idea_incorporate(state, body.get("path"), body.get("target"))
     raise ApiError(404, "unknown route")
 
 
-def editor_call(method, path, q, body):
+def editor_call(method, path, q, body, state=None):
     """editor_route with its errors turned into (status, data)."""
     try:
-        return editor_route(method, path, q, body)
+        return editor_route(method, path, q, body, state)
     except ApiError as e:
         return e.status, {"error": e.message, **e.extra}
     except Exception as e:
@@ -665,8 +950,6 @@ def editor_call(method, path, q, body):
 # A company device reads comun and personal and writes nothing back; only an explicitly
 # approved generic proposal crosses, by the proposals route. Nothing of empresa ever syncs,
 # and only knowledge travels, never project code (see sync.py for the scope rules).
-
-import sync as syncmod  # noqa: E402
 
 SYNC_SESSION_TTL = 15 * 60  # no heartbeat: an unclosed session simply expires
 MAX_CHANGES = 100
@@ -950,21 +1233,60 @@ def _sync_proposals(state, device, body):
         target = base / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    meta_path = state.portal_dir / "propuestas.json"
-    try:
-        meta = json.loads(meta_path.read_text())
-    except (OSError, ValueError):
-        meta = []
-    meta.append({"name": name, "device": device["name"], "profile": device["profile"],
-                 "title": title, "reason": reason, "scopes": sorted({s for _, _, s in checked}),
-                 "files": [rel for rel, _, _ in checked], "t": int(time.time())})
-    state.portal_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = state.portal_dir / f".propuestas.{secrets.token_hex(4)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(meta[-200:], fh, ensure_ascii=False)
-    os.replace(tmp, meta_path)
+    proposal_meta_add(state, {"name": name, "device": device["name"], "profile": device["profile"],
+                              "title": title, "reason": reason, "scopes": sorted({s for _, _, s in checked}),
+                              "files": [rel for rel, _, _ in checked],
+                              "projects": sorted({syncmod.project_slug(rel.split("/")) for rel, _, _ in checked} - {None}),
+                              "t": int(time.time())})
     return 201, {"name": name, "files": [rel for rel, _, _ in checked]}
+
+
+def _sync_ideas(state, device, body):
+    """Capture an idea. Company material stays local: from a company device only a generic
+    idea the owner explicitly approved crosses, and it lands unreviewed like a proposal."""
+    title = " ".join(str(body.get("title") or "").split())[:120]
+    text = str(body.get("text") or "").strip()
+    project = str(body.get("project") or "").strip().lower() or None
+    if not title or not text:
+        raise ApiError(400, "una idea lleva título y texto")
+    if len(text.encode("utf-8")) > MAX_FILE:
+        raise ApiError(413, "idea demasiado grande")
+    if project:
+        known = state.registry.known(project)
+        if known == "empresa":
+            raise ApiError(403, "una idea de empresa se queda en el equipo de trabajo", project=project)
+        if known in (None, "pending"):
+            state.registry.mark_pending(project)
+            raise ApiError(409, "¿Este proyecto es personal o de empresa?", project=project)
+    scope = "personal" if project else "comun"
+    if device["profile"] == "empresa":
+        if project:
+            raise ApiError(403, "desde la empresa solo cruza una idea genérica aprobada, sin proyecto")
+        if body.get("approved_generic") is not True:
+            raise ApiError(403, "desde la empresa nada sube sin aprobación explícita en el equipo")
+    label = _looks_secret(text) or _looks_secret(title)
+    if label:
+        raise ApiError(422, f"posible secreto ({label}); no se ha guardado nada")
+    origin = f"{device['name']} ({device['profile']})"
+    content = _idea_text(title, text, project, origin, scope)
+
+    def change():
+        base = ROOT / "ideas"
+        base.mkdir(parents=True, exist_ok=True)
+        stem = f"{time.strftime('%Y-%m-%d')}-{_idea_slug(title)}"
+        rel, suffix = f"ideas/{stem}.md", 2
+        while (ROOT / rel).exists():
+            rel = f"ideas/{stem}-{suffix}.md"
+            suffix += 1
+        (ROOT / rel).write_text(content, encoding="utf-8")
+        return {"path": rel, "estado": "nueva", "ambito": scope, "proyecto": project or ""}
+
+    outcome = saved(change, lambda r: [r["path"]], "add")
+    commit = None
+    if outcome["committed"]:
+        _, commit = run(["git", "rev-parse", "HEAD"])
+    return 201, {k: outcome[k] for k in ("path", "estado", "ambito", "proyecto")} | {"commit": commit}
+
 
 
 def sync_route(state, method, path, q, body, token, ip):
@@ -994,7 +1316,7 @@ def sync_route(state, method, path, q, body, token, ip):
     if route == ("GET", "/api/sync/skill"):
         data = _sync_skill(state, device, q.get("id", ""))
         return 200, data, device, {"skill": data["id"], "paths": [f["path"] for f in data["files"]]}
-    if route in (("POST", "/api/sync/changes"), ("POST", "/api/sync/proposals")):
+    if route in (("POST", "/api/sync/changes"), ("POST", "/api/sync/proposals"), ("POST", "/api/sync/ideas")):
         key = body.get("idempotency_key")
         if not isinstance(key, str) or not key or len(key) > 128:
             raise ApiError(400, "falta idempotency_key: un reintento no debe duplicar el lote")
@@ -1006,7 +1328,10 @@ def sync_route(state, method, path, q, body, token, ip):
                 if seen["fingerprint"] != fingerprint:
                     raise ApiError(409, "esa idempotency_key ya se usó con otro contenido")
                 return seen["status"], seen["data"], device, {"idempotent_replay": True}
-            if route[1].endswith("changes"):
+            if route[1].endswith("ideas"):
+                status, data = _sync_ideas(state, device, body)
+                extra = {"paths": [data["path"]], "commit": data["commit"]}
+            elif route[1].endswith("changes"):
                 status, data = _sync_changes(state, device, body)
                 extra = {"paths": [r["path"] for r in data["results"]],
                          "results": {r["path"]: r["result"] for r in data["results"]},
@@ -1240,7 +1565,7 @@ class Handler(BaseHTTPRequestHandler):
                 portal.sessions.destroy(self._token())
                 portal.audit.write("logout", session["user"], self._ip())
                 return self._send(200, {"ok": True}, headers={"Set-Cookie": self._cookie("", 0)})
-            status, data = editor_call(method, url.path, q, body if method != "GET" else {})
+            status, data = editor_call(method, url.path, q, body if method != "GET" else {}, self.server.cfg["sync"])
             if method != "GET" and status < 400:
                 portal.audit.write("edit", session["user"], self._ip(), route=url.path[:40], path=str(body.get("path") or body.get("name") or "")[:120])
             return self._send(status, data)

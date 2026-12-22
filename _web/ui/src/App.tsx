@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, FolderTree, Inbox, Settings as SettingsIcon } from "lucide-react";
+import { BookOpen, FolderTree, Inbox, Lightbulb, MonitorSmartphone, Settings as SettingsIcon } from "lucide-react";
 import { api, setCsrf, whenLoggedOut, type GitState, type ProposalSet } from "@/api";
 import { Badge } from "@/components/spell/badge";
 import { Spinner } from "@/components/spell/spinner";
@@ -8,10 +8,12 @@ import { Files } from "@/views/Files";
 import { GitPanel, gitSummary } from "@/views/GitPanel";
 import { Knowledge } from "@/views/Knowledge";
 import { Login } from "@/views/Login";
+import { Devices } from "@/views/Devices";
+import { Ideas } from "@/views/Ideas";
 import { Proposals } from "@/views/Proposals";
 import { applyTheme, Settings, type Theme } from "@/views/Settings";
 
-type Tab = "files" | "knowledge" | "proposals";
+type Tab = "files" | "knowledge" | "proposals" | "ideas" | "devices";
 type Session = { authenticated: boolean; user?: string; csrf?: string; setup?: boolean };
 
 export function App() {
@@ -57,7 +59,9 @@ export function App() {
     { id: "files", label: "Carpeta", icon: <FolderTree size={16} /> },
     { id: "knowledge", label: "Conocimiento", icon: <BookOpen size={16} /> },
     { id: "proposals", label: "Propuestas", icon: <Inbox size={16} />, count: pending },
-  ] as TabItem[]).filter((t) => t.id !== "proposals" || pending > 0 || tab === "proposals");  // proposals live where the agents work; elsewhere the tab stays out of the way
+    { id: "ideas", label: "Ideas", icon: <Lightbulb size={16} /> },
+    { id: "devices", label: "Dispositivos", icon: <MonitorSmartphone size={16} /> },
+  ] as TabItem[]);
 
   return (
     <div className="h-dvh flex flex-col">
@@ -82,6 +86,8 @@ export function App() {
         {tab === "files" && <Files openPath={openPath} onGit={setGit} />}
         {tab === "knowledge" && <Knowledge onOpenFile={openFile} />}
         {tab === "proposals" && <Proposals onOpenFile={openFile} onChanged={refreshProposals} onGit={setGit} />}
+        {tab === "ideas" && <Ideas onProposals={refreshProposals} />}
+        {tab === "devices" && <Devices />}
       </div>
       {panel === "git" && <GitPanel git={git} onGit={setGit} onClose={() => setPanel(null)} />}
       {panel === "settings" && (

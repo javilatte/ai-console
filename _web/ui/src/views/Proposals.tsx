@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type GitState, type ProposalSet, type Saved } from "@/api";
+import { api, hace, type GitState, type ProposalSet, type Saved } from "@/api";
 import { Badge } from "@/components/spell/badge";
 import { RichButton } from "@/components/spell/rich-button";
 import { GhostButton, Notice } from "@/components/ui";
@@ -42,21 +42,38 @@ export function Proposals({ onOpenFile, onChanged, onGit }: { onOpenFile: (path:
   return (
     <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-8 max-w-3xl">
       <h1 className="text-4xl mb-1">Propuestas</h1>
-      <p className="text-sm text-muted-foreground mb-8">Cambios que un agente dejó en <code className="font-mono">_propuestas/</code> para que los revises. Nada entra en tu carpeta hasta que lo apliques.</p>
+      <p className="text-sm text-muted-foreground mb-8">Cambios que un agente dejó para que los revises, con su origen. Nada entra en tu carpeta hasta que lo apliques; puedes abrir cada archivo y editarlo antes.</p>
       {message && <div className="mb-6"><Notice tone={message.tone}>{message.text}</Notice></div>}
-      {sets && !sets.length && <p className="text-sm text-muted-foreground">No hay propuestas pendientes.</p>}
+      {sets && !sets.length && (
+        <div className="rounded-2xl border border-dashed border-border p-8 text-center">
+          <p className="text-sm font-medium mb-1">Nada pendiente de revisar</p>
+          <p className="text-sm text-muted-foreground">Cuando un agente proponga conocimiento al cerrar una sesión, aparecerá aquí con su origen.</p>
+        </div>
+      )}
       <div className="flex flex-col gap-4">
         {sets?.map((set) => {
           const usable = set.files.filter((f) => !f.error).length;
           const refused = set.files.length - usable;
           return (
             <article key={set.name} className="rounded-2xl border border-border bg-card p-5">
-              <h2 className="text-2xl mb-3">{set.name}</h2>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-1">
+                <h2 className="text-2xl">{set.origin?.title || set.name}</h2>
+                {set.stale && <Badge variant="amber">Sin revisar desde hace {set.age_days} días</Badge>}
+              </div>
+              <p className="text-xs text-muted-foreground mb-4">
+                {set.origin
+                  ? <>Desde <strong className="text-foreground">{set.origin.device}</strong> ({set.origin.profile === "empresa" ? "empresa: aprobada a mano allí, sin revisar aquí" : "propio"})
+                    {set.origin.projects?.length ? <> · proyecto {set.origin.projects.join(", ")}</> : null}
+                    {set.origin.scopes?.length ? <> · ámbito {set.origin.scopes.join(", ")}</> : null}
+                    {" · "}{hace(set.origin.t)}{set.origin.reason ? <> · {set.origin.reason}</> : null}</>
+                  : <>Dejada en este equipo, {set.age_days ? `hace ${set.age_days} días` : "hoy"}.</>}
+              </p>
               <ul className="flex flex-col gap-1.5 mb-4">
                 {set.files.map((f) => (
                   <li key={f.path} className="flex items-center gap-2 text-sm">
                     <Badge variant={f.error ? "red" : f.sensitive ? "amber" : f.status === "nuevo" ? "green" : "secondary"}>{f.error ? "no se puede" : f.status}</Badge>
-                    <button type="button" onClick={() => onOpenFile(`_propuestas/${set.name}/${f.path}`)} className="font-mono text-[13px] truncate hover:underline">{f.path}</button>
+                    <button type="button" title="Abrir y editar antes de aplicar" onClick={() => onOpenFile(`_propuestas/${set.name}/${f.path}`)} className="font-mono text-[13px] truncate hover:underline">{f.path}</button>
+                    <span className="text-xs text-muted-foreground shrink-0">editar</span>
                     {f.error && <span className="text-xs text-muted-foreground truncate">{f.error}</span>}
                   </li>
                 ))}
