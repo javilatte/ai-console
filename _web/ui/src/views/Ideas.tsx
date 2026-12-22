@@ -95,7 +95,7 @@ export function Ideas({ onProposals }: { onProposals: () => void }) {
                       <Badge variant={s.variant}>{s.label}</Badge>
                       {idea.proyecto && <Badge variant="secondary">{idea.proyecto}</Badge>}
                       <span className="ml-auto text-xs text-muted-foreground">
-                        {idea.fecha}{idea.origen ? ` · desde ${idea.origen}` : ""}
+                        {idea.fecha ? new Date(idea.fecha + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : ""}{idea.origen ? ` · desde ${idea.origen}` : ""}
                       </span>
                     </div>
                     {body && <p className="text-sm leading-relaxed text-muted-foreground whitespace-pre-wrap mb-4">{body}</p>}

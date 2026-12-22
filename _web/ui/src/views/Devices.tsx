@@ -39,11 +39,20 @@ function TokenOnce({ name, token, onClose }: { name: string; token: string; onCl
 
 function ActivityRow({ a, onDiff }: { a: Activity; onDiff: (a: Activity) => void }) {
   const ok = (a.status ?? 0) < 400;
+  const verb = a.event.includes("/changes") ? "subió"
+    : a.event.includes("/file") ? "bajó"
+    : a.event.includes("/ideas") ? "capturó la idea"
+    : a.event.includes("/proposals") ? "subió una propuesta"
+    : a.event.includes("/session/end") ? "cerró la sesión"
+    : a.event.includes("/session") ? "abrió sesión"
+    : a.event.includes("/manifest") ? "pidió el manifiesto"
+    : a.event.includes("/skill") ? "bajó la skill"
+    : a.event;
   const what = a.proposal ? `propuesta «${a.proposal}»`
     : a.skill ? `skill ${a.skill} (bajo demanda)`
-    : a.paths?.length ? a.paths.join(", ")
+    : a.paths?.length ? `${verb} ${a.paths.join(", ")}`
     : a.files !== undefined ? `manifiesto: ${a.files} archivos, catálogo de ${a.skills ?? 0} skills`
-    : a.event.replace("/api/sync/", "");
+    : verb;
   const results = a.results ? [...new Set(Object.values(a.results))].join(", ") : "";
   return (
     <li className="flex items-baseline gap-2.5 py-2 border-b border-border/60 last:border-0 text-sm">
@@ -57,7 +66,7 @@ function ActivityRow({ a, onDiff }: { a: Activity; onDiff: (a: Activity) => void
           Ver diff
         </button>
       ) : null}
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{a.t.slice(5, 16).replace("T", " · ")}</span>
+      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{new Date(a.t).toLocaleDateString("es-ES", { day: "numeric", month: "short" })} · {a.t.slice(11, 16)}</span>
     </li>
   );
 }

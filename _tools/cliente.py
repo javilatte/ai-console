@@ -296,11 +296,13 @@ class Client:
             changes.append({"path": rel, "base_sha": base.get(rel), "content": content})
         return changes, ignored
 
-    def push(self, dry_run=False):
+    def push(self, dry_run=False, only=None):
         if self.config.get("profile") == "empresa":
             return {"refused": "equipo de empresa: no escribe nada en la consola", "results": []}
         state = self.state
         changes, ignored = self._pending_changes(state)
+        if only is not None:
+            changes = [c for c in changes if c["path"] == only]
         report = {"results": [], "ignored": ignored, "queued": False}
         if dry_run or not changes:
             report["would_push"] = [c["path"] for c in changes]
@@ -327,12 +329,13 @@ class Client:
         """Fold a batch answer into the base state; ask about unknown projects, propose conflicts."""
         by_path = {c["path"]: c for c in batch}
         out = []
+        base_updates, base_deletes, queued = {}, [], []
         for result in data.get("results", []):
             rel, kind = result["path"], result["result"]
             if kind in ("created", "updated"):
-                state["base"][rel] = result["sha"]
+                base_updates[rel] = result["sha"]
             elif kind == "deleted":
-                state["base"].pop(rel, None)
+                base_deletes.append(rel)
             elif kind == "ask":
                 answer = self.ask(f"¿El proyecto «{result['project']}» es personal o de empresa? "
                                   "Su conocimiento solo sube si es personal. [personal/empresa] ")
@@ -341,7 +344,7 @@ class Client:
                               body={"slug": result["project"], "scope": answer})
                     result = {**result, "result": f"decidido-{answer}"}
                     if answer == "personal":
-                        retry = self.push()
+                        retry = self.push(only=rel)
                         out += retry["results"]
                 else:
                     result = {**result, "result": "sin-respuesta"}
@@ -356,11 +359,16 @@ class Client:
                             "files": [{"path": rel, "content": local}]})
                         result = {**result, "result": "conflicto-propuesto"}
                     except Offline:
-                        state["queue"].append({"kind": "proposals", "key": key, "body": {
+                        queued.append({"kind": "proposals", "key": key, "body": {
                             "idempotency_key": key, "title": f"Conflicto en {rel}",
                             "reason": "conflicto sin conexión", "files": [{"path": rel, "content": local}]}})
             out.append(result)
-        self._save_state(state)
+        fresh = self.state  # a nested retry may have saved newer state meanwhile; never clobber it
+        fresh["base"].update(base_updates)
+        for rel in base_deletes:
+            fresh["base"].pop(rel, None)
+        fresh["queue"] += [q for q in queued if not any(x["key"] == q["key"] for x in fresh["queue"])]
+        self._save_state(fresh)
         return out
 
     # ----- offline queue -----
