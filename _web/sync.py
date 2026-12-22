@@ -149,14 +149,17 @@ def manifest_paths(root, device, registry):
 
     What travels is the Markdown knowledge folder, not a copy of any project's code, so
     the walk only keeps editable knowledge types the device may read. Hidden folders,
-    _local, _propuestas and links are pruned before descending.
+    _local, _propuestas and links are pruned before descending. Skills are pruned too:
+    hundreds of third-party SKILL.md files would flood every manifest and every context,
+    so skills travel as a light catalogue (skill_catalog) and load whole only on demand.
     """
     root = Path(root).resolve()
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
         base = Path(dirpath)
         dirnames[:] = [d for d in dirnames
-                       if not d.startswith(".") and d not in NEVER and not (base / d).is_symlink()]
+                       if not d.startswith(".") and d not in NEVER and not (base / d).is_symlink()
+                       and not (base == root and d == "skills")]
         for name in filenames:
             rel = (base / name).relative_to(root).as_posix()
             if classify_path(root, rel, device.get("profile"),
@@ -422,3 +425,137 @@ class Devices:
                 raise KeyError(key)
             del devices[found]
             self._save(devices)
+
+
+# ----- skills catalogue: know what exists, load whole only when the owner says so -----
+
+def _frontmatter(text):
+    """The flat name/description fields of a SKILL.md frontmatter block, folded lines joined."""
+    if not text.startswith("---"):
+        return {}
+    end = text.find("\n---", 3)
+    if end < 0:
+        return {}
+    fields, key = {}, None
+    for line in text[3:end].splitlines():
+        match = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
+        if match:
+            key = match.group(1)
+            fields[key] = match.group(2).strip().strip("\"'")
+            if fields[key] in (">", ">-", "|", "|-"):
+                fields[key] = ""
+        elif key and line.startswith((" ", "\t")) and line.strip():
+            fields[key] = f"{fields[key]} {line.strip()}".strip()
+    return fields
+
+
+def _one_line(text, limit=240):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def skill_catalog(root):
+    """One light line per skill: name, what it does, when it helps. Never the skill itself.
+
+    The AI reading this can recommend a skill without paying its whole text in context;
+    the full skill is fetched on demand (skill_files) only when the owner says to use it.
+    Third-party skills (a SOURCE.md above them) are one line each, like the owner's own.
+    """
+    root = Path(root).resolve()
+    base = root / "skills"
+    if not base.is_dir() or base.is_symlink():
+        return []
+    active_ecc = set()
+    activas = base / "ecc" / "ACTIVAS"
+    if activas.is_file() and not activas.is_symlink():
+        active_ecc = {line.strip() for line in activas.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()}
+    out = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        here = Path(dirpath)
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not (here / d).is_symlink())
+        if "SKILL.md" not in filenames or (here / "SKILL.md").is_symlink():
+            continue
+        rel = here.relative_to(root).as_posix()
+        try:
+            data = (here / "SKILL.md").read_bytes()
+        except OSError:
+            continue
+        fields = _frontmatter(data[:8192].decode("utf-8", errors="replace"))
+        description = _one_line(fields.get("description", ""))
+        when = ""
+        match = re.search(r"(?i)\buse (?:when|for|to)\b[^.]*\.?", description)
+        if match:
+            when = _one_line(match.group(0), 160)
+        third = any((p / "SOURCE.md").exists() for p in here.parents if p != root and root in p.parents)
+        name = fields.get("name") or here.name
+        out.append({
+            "id": rel[len("skills/"):], "name": name, "description": description, "when": when,
+            "path": f"{rel}/SKILL.md", "sha": hashlib.sha256(data).hexdigest(), "size": len(data),
+            "third_party": third,
+            "active": name in active_ecc if rel.startswith("skills/ecc/") else True,
+        })
+    return sorted(out, key=lambda s: s["id"])
+
+
+def skill_files(root, skill_id):
+    """Relative .md paths of one skill, for the on-demand download. [] if it is not a skill.
+
+    Only Markdown travels, as everywhere in sync: a skill's scripts are code and stay put.
+    """
+    parts = _parts(skill_id)
+    if parts is None or any(p.startswith(".") for p in parts):
+        return []
+    root = Path(root).resolve()
+    base = root / "skills" / "/".join(parts)
+    if base.is_symlink() or not (base / "SKILL.md").is_file() or (base / "SKILL.md").is_symlink():
+        return []
+    out = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        here = Path(dirpath)
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not (here / d).is_symlink())
+        for name in sorted(filenames):
+            if name.endswith(".md") and not (here / name).is_symlink():
+                out.append((here / name).relative_to(root).as_posix())
+    return sorted(out, key=lambda p: (not p.endswith("/SKILL.md"), p))
+
+
+# ----- activity log: what each device did, without contents or tokens -----
+
+class ActivityLog:
+    """JSON lines in _local/portal/actividad.log (0600), rotated by size, one generation kept."""
+
+    MAX_BYTES = 1_000_000
+
+    def __init__(self, folder, max_bytes=None):
+        self.path = Path(folder) / "actividad.log"
+        self.max_bytes = max_bytes or self.MAX_BYTES
+        self.lock = threading.Lock()
+
+    def write(self, event, device="", ip="", **extra):
+        line = json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event,
+                           "device": str(device)[:64], "ip": str(ip)[:64], **extra},
+                          ensure_ascii=False)
+        with self.lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                if self.path.stat().st_size + len(line) + 1 > self.max_bytes:
+                    os.replace(self.path, self.path.with_name(self.path.name + ".1"))
+            except OSError:
+                pass
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a") as fh:
+                fh.write(line + "\n")
+
+    def read(self, limit=200):
+        """The last entries, oldest first, for the device panel later. Broken lines are skipped."""
+        try:
+            lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in lines[-limit:]:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return out

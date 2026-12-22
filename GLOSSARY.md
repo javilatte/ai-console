@@ -17,3 +17,4 @@ Los términos que usamos igual el dueño y el agente. En el código, el nombre d
 | skill de disciplina | Una skill que el agente puede usar solo cuando encaja con lo que se pide. | |
 | ámbito | A quién puede viajar un archivo al sincronizar: `comun` y `personal` (el equipo de empresa los lee, no los escribe) o `empresa` (nunca sale del equipo de trabajo). Lo decide el proyecto y el dispositivo, con la ruta como red de seguridad. | `scope_of` (`_web/sync.py`) |
 | dispositivo | Un equipo dado de alta para sincronizar, con perfil obligatorio propio o empresa ligado a su token revocable. | `Devices` (`_web/sync.py`) |
+| catálogo de skills | Una línea por skill (nombre, qué hace, cuándo conviene) para que la IA sepa qué hay y pueda recomendarla sin cargarla; la skill entera solo se baja cuando el dueño lo dice. | `skill_catalog` (`_web/sync.py`) |

@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Integration tests for the sync API: a temp folder with a bare remote plays the server,
+device tokens play home and work. Run: python3 -I -m unittest discover -s _web -p 'test_*.py'"""
+import json
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import server  # noqa: E402
+import sync  # noqa: E402
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+class SyncApi(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name).resolve()
+        self.remote = base / "remote.git"
+        git(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        seed = base / "seed"
+        git(base, "clone", "-q", str(self.remote), str(seed))
+        git(seed, "config", "user.email", "t@example.com")
+        git(seed, "config", "user.name", "t")
+        files = {
+            ".gitignore": "_local/\n_propuestas/\n",
+            "AGENTS.md": "# Reglas\n",
+            "memoria/trabajo/commits.md": "# Commits\n\nuno\n",
+            "proyectos/optimia/PROYECTO.md": "# Optimia\n",
+            "proyectos/optimia/notas.md": "nota personal\n",
+            "proyectos/empresa/secreto.md": "interno\n",
+            "skills/diseno/SKILL.md": "---\nname: diseno\ndescription: Design things well. Use when building an interface.\n---\n\n# Diseño\n\nCuerpo entero de la skill.\n",
+            "skills/diseno/referencia.md": "referencia\n",
+            "skills/diseno/run.py": "print('code')\n",
+            "skills/ecc/SOURCE.md": "third party\n",
+            "skills/ecc/ACTIVAS": "ajena\n",
+            "skills/ecc/ajena/SKILL.md": "---\nname: ajena\ndescription: A third-party skill. Use when testing.\n---\n\nAjena entera.\n",
+            "skills/ecc/otra/SKILL.md": "---\nname: otra\ndescription: Another third-party skill.\n---\n\nOtra entera.\n",
+        }
+        for rel, content in files.items():
+            path = seed / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        git(seed, "add", "-A")
+        git(seed, "commit", "-qm", "chore(test): init")
+        git(seed, "push", "-q", "origin", "main")
+        self.here = base / "here"
+        git(base, "clone", "-q", str(self.remote), str(self.here))
+        git(self.here, "config", "user.email", "t@example.com")
+        git(self.here, "config", "user.name", "t")
+        self.saved_root, self.saved_env = server.ROOT, server.GIT_ENV
+        server.ROOT = self.here
+        server.GIT_ENV = {**server.GIT_ENV, "GIT_ALLOW_PROTOCOL": "file"}
+        self.state = server.SyncState(base / "portal")
+        self.state.registry.decide("optimia", "personal")
+        _, self.home = self.state.devices.create("portatil", "propio")
+        _, self.work = self.state.devices.create("oficina", "empresa")
+
+    def tearDown(self):
+        server.ROOT, server.GIT_ENV = self.saved_root, self.saved_env
+        self.tmp.cleanup()
+
+    def api(self, method, path, token, q=None, body=None, ip="127.0.0.1"):
+        return server.sync_call(self.state, method, path, q or {}, body or {}, token, ip)
+
+    def manifest(self, token):
+        status, data = self.api("GET", "/api/sync/manifest", token)
+        self.assertEqual(status, 200, data)
+        return data
+
+    def test_session_manifest_and_download(self):
+        status, session = self.api("POST", "/api/sync/session", self.home,
+                                   body={"client_version": "test/1", "scopes": ["comun", "personal"]})
+        self.assertEqual(status, 200, session)
+        self.assertEqual(session["profile"], "propio")
+        self.assertEqual(session["scopes"], ["comun", "personal"])
+        data = self.manifest(self.home)
+        paths = [f["path"] for f in data["files"]]
+        self.assertIn("memoria/trabajo/commits.md", paths)
+        self.assertIn("proyectos/optimia/notas.md", paths)
+        self.assertNotIn("proyectos/empresa/secreto.md", paths)
+        entry = next(f for f in data["files"] if f["path"] == "memoria/trabajo/commits.md")
+        self.assertEqual(entry["scope"], "comun")
+        status, got = self.api("GET", "/api/sync/file", self.home,
+                               q={"path": "memoria/trabajo/commits.md", "session_id": session["session_id"]})
+        self.assertEqual((status, got["content"], got["sha"]), (200, "# Commits\n\nuno\n", entry["sha"]))
+        status, ended = self.api("POST", "/api/sync/session/end", self.home,
+                                 body={"session_id": session["session_id"], "summary": "ok"})
+        self.assertEqual((status, ended["closed"]), (200, True))
+
+    def test_skills_catalogue_is_light_and_the_skill_loads_on_demand(self):
+        data = self.manifest(self.work)
+        paths = [f["path"] for f in data["files"]]
+        self.assertFalse(any(p.startswith("skills/") for p in paths), paths)  # no flood of SKILL.md
+        catalogue = {s["id"]: s for s in data["skills"]}
+        self.assertIn("diseno", catalogue)
+        self.assertIn("ecc/ajena", catalogue)
+        self.assertIn("ecc/otra", catalogue)
+        self.assertTrue(catalogue["ecc/ajena"]["third_party"])
+        self.assertTrue(catalogue["ecc/ajena"]["active"])
+        self.assertFalse(catalogue["ecc/otra"]["active"])
+        self.assertIn("Use when building an interface", catalogue["diseno"]["when"])
+        self.assertNotIn("Cuerpo entero", json.dumps(data))  # known, not loaded
+        status, skill = self.api("GET", "/api/sync/skill", self.work, q={"id": "diseno"})
+        self.assertEqual(status, 200, skill)
+        self.assertEqual([f["path"] for f in skill["files"]],
+                         ["skills/diseno/SKILL.md", "skills/diseno/referencia.md"])
+        self.assertIn("Cuerpo entero", skill["files"][0]["content"])
+        self.assertNotIn("run.py", json.dumps(skill))  # a skill's scripts are code; code does not travel
+        status, _ = self.api("GET", "/api/sync/skill", self.work, q={"id": "../_web"})
+        self.assertEqual(status, 404)
+
+    def test_company_reads_personal_but_writes_nothing(self):
+        data = self.manifest(self.work)
+        self.assertIn("proyectos/optimia/notas.md", [f["path"] for f in data["files"]])
+        status, got = self.api("GET", "/api/sync/file", self.work, q={"path": "proyectos/optimia/notas.md"})
+        self.assertEqual((status, got["content"]), (200, "nota personal\n"))
+        _, entry = self.api("GET", "/api/sync/file", self.home, q={"path": "proyectos/optimia/notas.md"})
+        status, denied = self.api("POST", "/api/sync/changes", self.work, body={
+            "idempotency_key": "w1",
+            "changes": [{"path": "proyectos/optimia/notas.md", "base_sha": entry["sha"], "content": "desde empresa\n"}]})
+        self.assertEqual(status, 403, denied)
+        self.assertEqual((self.here / "proyectos/optimia/notas.md").read_text(), "nota personal\n")
+
+    def test_upload_commits_once_and_retry_is_idempotent(self):
+        _, entry = self.api("GET", "/api/sync/file", self.home, q={"path": "memoria/trabajo/commits.md"})
+        body = {"idempotency_key": "lote-1", "changes": [
+            {"path": "memoria/trabajo/commits.md", "base_sha": entry["sha"], "content": "# Commits\n\ndos\n"},
+            {"path": "memoria/trabajo/nueva.md", "base_sha": None, "content": "# Nueva\n"}]}
+        status, data = self.api("POST", "/api/sync/changes", self.home, body=body)
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["committed"])
+        self.assertEqual([r["result"] for r in data["results"]], ["updated", "created"])
+        head = git(self.here, "rev-parse", "HEAD")
+        self.assertEqual(data["commit"], head)
+        self.assertEqual(git(self.here, "show", "--name-only", "--format=", "HEAD").splitlines(),
+                         ["memoria/trabajo/commits.md", "memoria/trabajo/nueva.md"])
+        status, again = self.api("POST", "/api/sync/changes", self.home, body=body)
+        self.assertEqual((status, again), (200, data))
+        self.assertEqual(git(self.here, "rev-parse", "HEAD"), head)  # no second commit
+        changed = {**body, "changes": [dict(body["changes"][0], content="otro\n")]}
+        status, _ = self.api("POST", "/api/sync/changes", self.home, body=changed)
+        self.assertEqual(status, 409)  # same key, different batch
+
+    def test_conflict_never_overwrites_and_unknown_project_asks(self):
+        _, entry = self.api("GET", "/api/sync/file", self.home, q={"path": "memoria/trabajo/commits.md"})
+        (self.here / "memoria/trabajo/commits.md").write_text("# Commits\n\nen el servidor\n")
+        git(self.here, "commit", "-qam", "docs(memoria): edit on the server")
+        status, data = self.api("POST", "/api/sync/changes", self.home, body={
+            "idempotency_key": "conflicto",
+            "changes": [{"path": "memoria/trabajo/commits.md", "base_sha": entry["sha"], "content": "mío\n"}]})
+        self.assertEqual(status, 409, data)
+        self.assertEqual(data["results"][0]["result"], "conflict")
+        self.assertEqual((self.here / "memoria/trabajo/commits.md").read_text(), "# Commits\n\nen el servidor\n")
+        status, data = self.api("POST", "/api/sync/changes", self.home, body={
+            "idempotency_key": "nuevo-proyecto",
+            "changes": [{"path": "proyectos/inventado/notas.md", "base_sha": None, "content": "x\n"}]})
+        self.assertEqual(status, 409, data)
+        self.assertEqual(data["results"][0]["result"], "ask")
+        self.assertFalse((self.here / "proyectos/inventado/notas.md").exists())
+        self.assertEqual(self.state.registry.pending(), ["inventado"])
+
+    def test_empresa_secret_and_code_are_refused_before_writing(self):
+        for key, change, want in (
+                ("e1", {"path": "proyectos/empresa/secreto.md", "base_sha": None, "content": "x\n"}, 403),
+                ("e2", {"path": "proyectos/optimia/main.py", "base_sha": None, "content": "x\n"}, 403),
+                ("e3", {"path": "memoria/trabajo/clave.md", "base_sha": None,
+                        "content": "to" + "ken = " + "a" * 16 + "\n"}, 422)):
+            status, data = self.api("POST", "/api/sync/changes", self.home,
+                                    body={"idempotency_key": key, "changes": [change]})
+            self.assertEqual(status, want, data)
+        self.assertFalse((self.here / "memoria/trabajo/clave.md").exists())
+        status, _ = self.api("GET", "/api/sync/file", self.home, q={"path": "proyectos/empresa/secreto.md"})
+        self.assertEqual(status, 403)
+        # A scope the device does not hold answers like a file that does not exist.
+        _, comun_only = self.state.devices.create("solo-comun", "propio", scopes=["comun"])
+        for rel in ("proyectos/optimia/notas.md", "proyectos/optimia/no-esta.md"):
+            status, _ = self.api("GET", "/api/sync/file", comun_only, q={"path": rel})
+            self.assertEqual(status, 404, rel)
+
+    def test_revoked_token_and_throttle(self):
+        _, token = self.state.devices.create("temporal", "propio")
+        status, _ = self.api("GET", "/api/sync/manifest", token)
+        self.assertEqual(status, 200)
+        self.state.devices.revoke("temporal")
+        status, _ = self.api("GET", "/api/sync/manifest", token)
+        self.assertEqual(status, 401)
+        for _ in range(6):
+            status, _ = self.api("GET", "/api/sync/manifest", "malo.token", ip="9.9.9.9")
+        self.assertEqual(status, 429)
+
+    def test_proposals_from_work_only_comun_and_metadata_kept_apart(self):
+        status, data = self.api("POST", "/api/sync/proposals", self.work, body={
+            "idempotency_key": "p1", "title": "Lección genérica", "reason": "aprobada en el equipo",
+            "files": [{"path": "memoria/trabajo/leccion.md", "content": "# Lección\n"}]})
+        self.assertEqual(status, 201, data)
+        landed = self.here / "_propuestas" / data["name"] / "memoria/trabajo/leccion.md"
+        self.assertEqual(landed.read_text(), "# Lección\n")
+        meta = json.loads((self.state.portal_dir / "propuestas.json").read_text())
+        self.assertEqual((meta[-1]["device"], meta[-1]["scopes"]), ("oficina", ["comun"]))
+        listed = server.proposals_list()
+        self.assertIn(data["name"], [s["name"] for s in listed["sets"]])  # the review tray still works
+        status, _ = self.api("POST", "/api/sync/proposals", self.work, body={
+            "idempotency_key": "p2", "title": "Personal no",
+            "files": [{"path": "proyectos/optimia/notas.md", "content": "x\n"}]})
+        self.assertEqual(status, 403)
+        status, _ = self.api("POST", "/api/sync/proposals", self.home, body={
+            "idempotency_key": "p3", "title": "Empresa no",
+            "files": [{"path": "proyectos/empresa/x.md", "content": "x\n"}]})
+        self.assertEqual(status, 403)
+
+    def test_activity_log_records_without_contents_or_tokens(self):
+        self.manifest(self.home)
+        self.api("GET", "/api/sync/manifest", "malo.token", ip="8.8.8.8")
+        log = self.state.activity.path
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+        raw = log.read_text()
+        self.assertNotIn(self.home, raw)
+        self.assertNotIn("nota personal", raw)
+        entries = self.state.activity.read()
+        self.assertEqual(entries[0]["device"], "portatil")
+        self.assertEqual(entries[-1]["status"], 401)
+        small = sync.ActivityLog(Path(self.tmp.name) / "rot", max_bytes=200)
+        for i in range(10):
+            small.write("GET /api/sync/manifest", "portatil", "127.0.0.1", status=200, n=i)
+        self.assertTrue((Path(self.tmp.name) / "rot" / "actividad.log.1").exists())
+
+
+    def test_http_route_needs_the_bearer_token_and_no_cookie(self):
+        portal = Path(self.tmp.name) / "http-portal"
+        _, token = sync.Devices(portal).create("portatil", "propio")
+        srv = server.make_server("127.0.0.1", 0, portal, scrypt_params={"n": 2**10})
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/api/sync/manifest"
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(url, timeout=5)
+            self.assertEqual(caught.exception.code, 401)
+            request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                data = json.loads(response.read())
+            self.assertIn("AGENTS.md", [f["path"] for f in data["files"]])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+    def test_delete_goes_to_the_trash_and_oversize_is_413(self):
+        _, entry = self.api("GET", "/api/sync/file", self.home, q={"path": "proyectos/optimia/notas.md"})
+        status, data = self.api("POST", "/api/sync/changes", self.home, body={
+            "idempotency_key": "borra",
+            "changes": [{"path": "proyectos/optimia/notas.md", "base_sha": entry["sha"], "content": None}]})
+        self.assertEqual((status, data["results"][0]["result"]), (200, "deleted"), data)
+        self.assertFalse((self.here / "proyectos/optimia/notas.md").exists())
+        self.assertTrue(list((self.here / "_local/papelera").glob("*notas.md")))
+        status, _ = self.api("POST", "/api/sync/changes", self.home, body={
+            "idempotency_key": "grande",
+            "changes": [{"path": "memoria/trabajo/grande.md", "base_sha": None,
+                         "content": "x" * (server.MAX_FILE + 1)}]})
+        self.assertEqual(status, 413)
+
+
+if __name__ == "__main__":
+    unittest.main()

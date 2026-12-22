@@ -660,6 +660,388 @@ def editor_call(method, path, q, body):
         return 500, {"error": "internal error"}
 
 
+# ----- sync API: devices talk HTTPS, Git stays on this server -----
+# Token of a device (Authorization: Bearer), no cookie and no CSRF: a client is not a browser.
+# A company device reads comun and personal and writes nothing back; only an explicitly
+# approved generic proposal crosses, by the proposals route. Nothing of empresa ever syncs,
+# and only knowledge travels, never project code (see sync.py for the scope rules).
+
+import sync as syncmod  # noqa: E402
+
+SYNC_SESSION_TTL = 15 * 60  # no heartbeat: an unclosed session simply expires
+MAX_CHANGES = 100
+MAX_IDEMPOTENCY = 500
+
+
+class SyncState:
+    """Everything the sync API keeps: devices, project decisions, activity, live sessions."""
+
+    def __init__(self, portal_dir):
+        self.portal_dir = Path(portal_dir)
+        self.devices = syncmod.Devices(self.portal_dir)
+        self.registry = syncmod.ProjectRegistry(self.portal_dir)
+        self.activity = syncmod.ActivityLog(self.portal_dir)
+        self.throttle = auth.Throttle()
+        self.sessions = {}
+        self.lock = threading.Lock()  # one batch at a time: idempotency and commits stay simple
+
+    # idempotency: a retried batch gets its first answer back, never a second commit
+    @property
+    def _idem_path(self):
+        return self.portal_dir / "idempotencia.json"
+
+    def idem_get(self, key):
+        try:
+            return json.loads(self._idem_path.read_text()).get(key)
+        except (OSError, ValueError):
+            return None
+
+    def idem_put(self, key, fingerprint, status, data):
+        try:
+            store = json.loads(self._idem_path.read_text())
+        except (OSError, ValueError):
+            store = {}
+        store[key] = {"fingerprint": fingerprint, "status": status, "data": data}
+        while len(store) > MAX_IDEMPOTENCY:
+            store.pop(next(iter(store)))
+        self.portal_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = self.portal_dir / f".idempotencia.{secrets.token_hex(4)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(store, fh)
+        os.replace(tmp, self._idem_path)
+
+
+_secret_patterns = None
+
+
+def _looks_secret(text):
+    """The scan-secrets patterns, reused as-is, applied before anything is written."""
+    global _secret_patterns
+    if _secret_patterns is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("scan_secrets", PRODUCT / "_tools" / "scan-secrets.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _secret_patterns = module.PATTERNS
+    for line in text.splitlines():
+        if "secret-scan: ok" in line:
+            continue
+        for label, pattern in _secret_patterns:
+            if pattern.search(line):
+                return label
+    return None
+
+
+def _sync_auth(state, token, ip):
+    """The device record for a Bearer token, or raise. Failures are throttled per address and device."""
+    ipkey = f"sync-ip:{auth._net(ip)}"
+    prefix = token.split(".", 1)[0][:32] if isinstance(token, str) else ""
+    devkey = f"sync-dev:{prefix}"
+    wait = max(state.throttle.wait(ipkey), state.throttle.wait(devkey) if prefix else 0)
+    if wait:
+        raise ApiError(429, "demasiados intentos; espera un poco", retry_after=wait)
+    device = state.devices.authenticate(token) if token else None
+    if not device:
+        state.throttle.fail(ipkey)
+        if prefix:
+            state.throttle.fail(devkey)
+        raise ApiError(401, "token de dispositivo no válido")
+    state.throttle.ok(devkey)
+    return device
+
+
+def _sync_session(state, device, session_id):
+    """Validate a sync session when the client sends one; a revoked device loses it at once."""
+    if not session_id:
+        return None
+    session = state.sessions.get(session_id)
+    if (not session or session["device"] != device["id"] or session["expires"] < time.time()
+            or session["epoch"] != state.devices.epoch_of(device["id"])):
+        state.sessions.pop(session_id, None)
+        raise ApiError(401, "la sesión de sincronización ha caducado")
+    session["last"] = time.time()
+    return session
+
+
+def _manifest_entry(rel):
+    p = ROOT / rel
+    data = p.read_bytes()
+    return {"path": rel, "sha": sha(data), "size": len(data),
+            "mtime": int(p.stat().st_mtime),
+            "scope": syncmod.scope_of(rel)}
+
+
+def _skills_catalog():
+    """Product skills with the owner's own on top (same id wins), one light line each."""
+    merged = {s["id"]: s for s in syncmod.skill_catalog(PRODUCT)}
+    if ROOT != PRODUCT:
+        merged.update({s["id"]: s for s in syncmod.skill_catalog(ROOT)})
+    return [merged[k] for k in sorted(merged)]
+
+
+def _sync_manifest(state, device):
+    paths = syncmod.manifest_paths(ROOT, device, state.registry)
+    return {"files": [_manifest_entry(rel) for rel in paths],
+            "skills": _skills_catalog() if "comun" in device["scopes"] else []}
+
+
+def _sync_file(state, device, rel):
+    scope = syncmod.classify_path(ROOT, rel, device["profile"],
+                                  state.registry.personal(), state.registry.empresa())
+    if scope not in syncmod.SYNCABLE:
+        raise ApiError(403, "esa ruta no se sincroniza")
+    if scope not in device["scopes"]:
+        raise ApiError(404, "not found")  # never confirm what this device may not see
+    p = ROOT / rel
+    if not p.is_file():
+        raise ApiError(404, "not found")
+    if p.stat().st_size > MAX_FILE:
+        raise ApiError(413, "file too large")
+    data = p.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ApiError(415, "not a text file")
+    return {"path": rel, "content": text, "sha": sha(data), "scope": scope}
+
+
+def _sync_skill(state, device, skill_id):
+    """One skill whole, on demand: the catalogue is what travels by default, this is the exception."""
+    if "comun" not in device["scopes"]:
+        raise ApiError(404, "not found")
+    for base in (ROOT, PRODUCT):
+        rels = syncmod.skill_files(base, skill_id)
+        if rels:
+            files, total = [], 0
+            for rel in rels:
+                data = (base / rel).read_bytes()
+                total += len(data)
+                if total > MAX_FILE:
+                    raise ApiError(413, "la skill es demasiado grande para bajarla entera")
+                files.append({"path": rel, "content": data.decode("utf-8", errors="replace"),
+                              "sha": sha(data)})
+            return {"id": skill_id, "files": files}
+    raise ApiError(404, "esa skill no existe")
+
+
+def _validate_change(state, device, change):
+    """(rel, content or None for delete, base_sha) checked, or raise before anything is written."""
+    if not isinstance(change, dict):
+        raise ApiError(400, "cada cambio es un objeto con path, base_sha y content")
+    rel, content, base = change.get("path"), change.get("content"), change.get("base_sha")
+    if content is not None and not isinstance(content, str):
+        raise ApiError(400, "content es texto, o null para borrar")
+    if content is not None and len(content.encode("utf-8")) > MAX_FILE:
+        raise ApiError(413, "archivo demasiado grande")
+    decision = syncmod.upload_decision(rel, device, state.registry) if isinstance(rel, str) else {"action": "deny"}
+    if decision["action"] == "ask":
+        return rel, content, base, decision
+    if decision["action"] != "allow":
+        raise ApiError(403, "esa ruta no se puede subir desde este dispositivo", path=rel)
+    dest = resolve(rel, must_exist=False)
+    if _tool_config(rel) or is_third_party(dest) or rel_of(dest) in GENERATED:
+        raise ApiError(403, "ese archivo es de solo lectura aquí", path=rel)
+    if content is not None:
+        label = _looks_secret(content)
+        if label:
+            raise ApiError(422, f"posible secreto ({label}); no se ha subido nada", path=rel)
+    return rel, content, base, decision
+
+
+def _apply_changes(state, device, changes):
+    """Write the batch under the sync lock; a stale base_sha is a conflict, never an overwrite."""
+    results, written = [], []
+
+    def change():
+        for rel, content, base, decision in changes:
+            if decision["action"] == "ask":
+                results.append({"path": rel, "result": "ask", "project": decision["project"],
+                                "question": "¿Este proyecto es personal o de empresa?"})
+                continue
+            p = ROOT / rel
+            current = sha(p.read_bytes()) if p.is_file() else None
+            if (base or None) != current:
+                results.append({"path": rel, "result": "conflict", "sha": current})
+                continue
+            if content is None:
+                if current is not None:
+                    delete_file(rel)
+                    written.append(rel)
+                results.append({"path": rel, "result": "deleted", "sha": None})
+            elif current is None:
+                create_file(rel, content)
+                written.append(rel)
+                results.append({"path": rel, "result": "created", "sha": sha(content.encode("utf-8"))})
+            else:
+                write_file(rel, content, base)
+                written.append(rel)
+                results.append({"path": rel, "result": "updated", "sha": sha(content.encode("utf-8"))})
+        return {}
+
+    outcome = saved(change, lambda r: written, "sync")
+    commit = None
+    if outcome["committed"]:
+        _, commit = run(["git", "rev-parse", "HEAD"])
+    touched = []
+    for r in results:
+        if r["result"] in ("created", "updated"):
+            touched.append(_manifest_entry(r["path"]))
+        elif r["result"] == "deleted":
+            touched.append({"path": r["path"], "sha": None, "size": 0, "deleted": True})
+    return results, commit, touched, outcome
+
+
+def _sync_changes(state, device, body):
+    changes = body.get("changes")
+    if not isinstance(changes, list) or not changes or len(changes) > MAX_CHANGES:
+        raise ApiError(400, f"changes es una lista de 1 a {MAX_CHANGES} cambios")
+    paths = [c.get("path") if isinstance(c, dict) else None for c in changes]
+    if len(set(paths)) != len(paths):
+        raise ApiError(400, "una ruta no puede venir dos veces en el mismo lote")
+    checked = [_validate_change(state, device, c) for c in changes]
+    results, commit, touched, outcome = _apply_changes(state, device, checked)
+    status = 409 if any(r["result"] in ("conflict", "ask") for r in results) else 200
+    return status, {"results": results, "commit": commit, "files": touched,
+                    "committed": outcome["committed"], "git": outcome["git"]}
+
+
+def _sync_proposals(state, device, body):
+    """A proposal set into the review tray. From a company device: comun only, and only what
+    the owner approved locally; the server still treats it as unreviewed until he applies it."""
+    files = body.get("files")
+    title = str(body.get("title") or "propuesta")[:80]
+    reason = str(body.get("reason") or "")[:500]
+    if not isinstance(files, list) or not files or len(files) > MAX_PROPOSAL_FILES:
+        raise ApiError(400, f"files es una lista de 1 a {MAX_PROPOSAL_FILES} archivos")
+    checked = []
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("content"), str):
+            raise ApiError(400, "cada archivo de la propuesta lleva path y content")
+        rel, content = item.get("path"), item["content"]
+        if len(content.encode("utf-8")) > MAX_FILE:
+            raise ApiError(413, "archivo demasiado grande", path=rel)
+        scope = syncmod.scope_of(rel, device["profile"], state.registry.personal(), state.registry.empresa()) \
+            if isinstance(rel, str) else None
+        slug = syncmod.project_slug(rel.split("/")) if isinstance(rel, str) else None
+        if slug and state.registry.known(slug) in (None, "pending") and scope == "personal":
+            state.registry.mark_pending(slug)
+            raise ApiError(409, "¿Este proyecto es personal o de empresa?", project=slug, path=rel)
+        if scope not in syncmod.SYNCABLE or scope not in device["scopes"]:
+            raise ApiError(403, "ese destino no se puede proponer desde este dispositivo", path=rel)
+        if device["profile"] == "empresa" and scope != "comun":
+            raise ApiError(403, "desde la empresa solo se propone conocimiento común aprobado", path=rel)
+        dest = resolve(rel, must_exist=False)
+        if _tool_config(rel) or is_third_party(dest) or rel_of(dest) in GENERATED:
+            raise ApiError(403, "ese archivo es de solo lectura aquí", path=rel)
+        label = _looks_secret(content)
+        if label:
+            raise ApiError(422, f"posible secreto ({label}); no se ha subido nada", path=rel)
+        checked.append((rel, content, scope))
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "propuesta"
+    name = f"{device['name']}-{slug}"
+    base = ROOT / "_propuestas" / name
+    suffix = 2
+    while base.exists():
+        name = f"{device['name']}-{slug}-{suffix}"
+        base = ROOT / "_propuestas" / name
+        suffix += 1
+    for rel, content, _scope in checked:
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    meta_path = state.portal_dir / "propuestas.json"
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (OSError, ValueError):
+        meta = []
+    meta.append({"name": name, "device": device["name"], "profile": device["profile"],
+                 "title": title, "reason": reason, "scopes": sorted({s for _, _, s in checked}),
+                 "files": [rel for rel, _, _ in checked], "t": int(time.time())})
+    state.portal_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = state.portal_dir / f".propuestas.{secrets.token_hex(4)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(meta[-200:], fh, ensure_ascii=False)
+    os.replace(tmp, meta_path)
+    return 201, {"name": name, "files": [rel for rel, _, _ in checked]}
+
+
+def sync_route(state, method, path, q, body, token, ip):
+    device = _sync_auth(state, token, ip)
+    route = (method, path)
+    session_id = (body or {}).get("session_id") or q.get("session_id")
+    if route == ("POST", "/api/sync/session"):
+        requested = body.get("scopes") or device["scopes"]
+        granted = [s for s in device["scopes"] if s in requested]
+        session_id = secrets.token_urlsafe(24)
+        state.sessions[session_id] = {"device": device["id"], "epoch": device["epoch"],
+                                      "created": time.time(), "last": time.time(),
+                                      "expires": time.time() + SYNC_SESSION_TTL,
+                                      "client": str(body.get("client_version") or "")[:40]}
+        return 200, {"session_id": session_id, "device": device["name"], "profile": device["profile"],
+                     "scopes": granted, "expires_in": SYNC_SESSION_TTL}, device, {}
+    _sync_session(state, device, session_id)
+    if route == ("POST", "/api/sync/session/end"):
+        session = state.sessions.pop(session_id, None) if session_id else None
+        return 200, {"ok": True, "closed": bool(session)}, device, {"summary": str(body.get("summary") or "")[:200]}
+    if route == ("GET", "/api/sync/manifest"):
+        data = _sync_manifest(state, device)
+        return 200, data, device, {"files": len(data["files"]), "skills": len(data["skills"])}
+    if route == ("GET", "/api/sync/file"):
+        data = _sync_file(state, device, q.get("path", ""))
+        return 200, data, device, {"paths": [data["path"]], "bytes": len(data["content"].encode("utf-8"))}
+    if route == ("GET", "/api/sync/skill"):
+        data = _sync_skill(state, device, q.get("id", ""))
+        return 200, data, device, {"skill": data["id"], "paths": [f["path"] for f in data["files"]]}
+    if route in (("POST", "/api/sync/changes"), ("POST", "/api/sync/proposals")):
+        key = body.get("idempotency_key")
+        if not isinstance(key, str) or not key or len(key) > 128:
+            raise ApiError(400, "falta idempotency_key: un reintento no debe duplicar el lote")
+        fingerprint = sha(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+        store_key = f"{device['id']}:{path}:{key}"
+        with state.lock:
+            seen = state.idem_get(store_key)
+            if seen:
+                if seen["fingerprint"] != fingerprint:
+                    raise ApiError(409, "esa idempotency_key ya se usó con otro contenido")
+                return seen["status"], seen["data"], device, {"idempotent_replay": True}
+            if route[1].endswith("changes"):
+                status, data = _sync_changes(state, device, body)
+                extra = {"paths": [r["path"] for r in data["results"]],
+                         "results": {r["path"]: r["result"] for r in data["results"]},
+                         "commit": data["commit"]}
+            else:
+                status, data = _sync_proposals(state, device, body)
+                extra = {"proposal": data["name"], "paths": data["files"]}
+            state.idem_put(store_key, fingerprint, status, data)
+            return status, data, device, extra
+    raise ApiError(404, "unknown route")
+
+
+def sync_call(state, method, path, q, body, token, ip="127.0.0.1"):
+    """sync_route with errors as (status, data), and every call in the activity log."""
+    device_name, extra = "", {}
+    try:
+        status, data, device, extra = sync_route(state, method, path, q or {}, body or {}, token, ip)
+        device_name = device["name"]
+        return status, data
+    except ApiError as e:
+        status, data = e.status, {"error": e.message, **e.extra}
+        extra = {"error": e.message[:120]}
+        return status, data
+    except Exception as e:
+        sys.stderr.write(f"error: {e!r}\n")
+        status, data = 500, {"error": "internal error"}
+        return status, data
+    finally:
+        try:
+            state.activity.write(f"{method} {path}", device_name, ip, status=status, **extra)
+        except Exception:
+            pass
+
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "AIConsole"
     sys_version = ""
@@ -806,6 +1188,14 @@ class Handler(BaseHTTPRequestHandler):
             self._host_ok()
             portal = self.server.cfg["portal"]
             route = (method, url.path)
+            if url.path.startswith("/api/sync/"):  # devices: Bearer token, no cookie, no CSRF
+                body = self._body() if method != "GET" else {}
+                header = self.headers.get("Authorization") or ""
+                token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+                if self.headers.get("X-Sync-Session"):
+                    q = {**q, "session_id": self.headers["X-Sync-Session"]}
+                status, data = sync_call(self.server.cfg["sync"], method, url.path, q, body, token, self._ip())
+                return self._send(status, data)
             if route == ("GET", "/api/session"):
                 s = portal.session(self._token())
                 return self._send(200, {"authenticated": True, "user": s["user"], "csrf": s["csrf"]} if s else {"authenticated": False, "setup": not portal.users.any()})
@@ -879,7 +1269,7 @@ def make_server(host, port, portal_dir, public_host=None, behind_proxy=False, sc
         hosts.add(f"{host}:{real_port}")
     for name in [n.strip().lower() for n in (public_host or "").split(",") if n.strip()]:  # several names: the tunnel's and Tailscale's
         hosts |= {name, f"{name}:{real_port}"}
-    srv.cfg = {"portal": auth.Portal(portal_dir, scrypt_params), "loopback": loopback, "hosts": hosts, "behind_proxy": behind_proxy, "secure": behind_proxy}
+    srv.cfg = {"portal": auth.Portal(portal_dir, scrypt_params), "sync": SyncState(portal_dir), "loopback": loopback, "hosts": hosts, "behind_proxy": behind_proxy, "secure": behind_proxy}
     return srv
 
 
