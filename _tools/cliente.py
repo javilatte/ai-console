@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""Cliente de sincronización de conocimiento. Sin dependencias, solo HTTPS.
+
+    python3 -I _tools/cliente.py enroll --url https://consola.example
+    python3 -I _tools/cliente.py status
+    python3 -I _tools/cliente.py pull [--dry-run]     al empezar la sesión
+    python3 -I _tools/cliente.py push [--dry-run]     al cerrar (solo equipo propio)
+    python3 -I _tools/cliente.py sync [--dry-run]     bajar y, si es propio, subir
+    python3 -I _tools/cliente.py propose --titulo "..." --motivo "..." ruta/destino.md [...]
+    python3 -I _tools/cliente.py approve              equipo de empresa: aprobar candidatas una a una
+    python3 -I _tools/cliente.py idea add --titulo "..." --texto "..." [--proyecto slug]
+    python3 -I _tools/cliente.py skills [buscar texto] catálogo local, sin cargar ninguna skill
+    python3 -I _tools/cliente.py skill get <id>       bajar una skill entera, solo cuando lo digas
+
+Lo que viaja es conocimiento generado en proyectos, nunca el proyecto ni su código.
+Un equipo de empresa lee común y personal y no escribe nada: sus notas candidatas
+quedan en cola local y solo cruza la lección genérica que apruebes a mano, como
+propuesta sin revisar. Sin conexión, todo se encola en _local/ y se vacía al volver.
+El token lo tecleas tú al enrolar; queda en _local/cliente-credenciales.json (0600),
+fuera de todo lo sincronizado, y nunca se imprime.
+"""
+import argparse
+import getpass
+import hashlib
+import json
+import os
+import re
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+EDIT_SUFFIXES = {".md", ".toml", ".txt", ".json", ".yaml", ".yml"}
+EDIT_NAMES = {"ACTIVAS"}
+NEVER_DIRS = {"_local", "_propuestas", ".git", "skills"}  # skills travel as a catalogue, not as files
+MAX_FILE = 1_000_000
+
+
+class Offline(Exception):
+    pass
+
+
+class Refused(Exception):
+    def __init__(self, status, data):
+        super().__init__(data.get("error", f"HTTP {status}"))
+        self.status, self.data = status, data
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def empresa_path(rel):
+    parts = rel.split("/")
+    return parts[:2] in (["proyectos", "empresa"], ["documentos", "entrada"]) or \
+        (len(parts) >= 4 and parts[0] == "proyectos" and parts[2:4] == ["documentacion", "entrada"])
+
+
+def syncable_local(rel):
+    """What this client would even consider sending: knowledge files, never code or empresa."""
+    parts = rel.split("/")
+    if any(p.startswith(".") for p in parts) or parts[0] in NEVER_DIRS:
+        return False
+    if empresa_path(rel):
+        return False
+    return parts[-1] in EDIT_NAMES or Path(parts[-1]).suffix in EDIT_SUFFIXES
+
+
+class HttpTransport:
+    """HTTPS to the console. The token travels in the header, never in a URL or a log."""
+
+    def __init__(self, url, token, timeout=20):
+        self.url = url.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def request(self, method, path, query=None, body=None):
+        url = self.url + path
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        request = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json",
+            "User-Agent": "ai-console-cliente/1",
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {"error": e.reason}
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise Offline(str(e))
+
+
+class Client:
+    """One replica: the folder, its base state and its offline queue, all under _local/."""
+
+    def __init__(self, root, transport=None, ask=None, say=print):
+        self.root = Path(root).resolve()
+        self.local = self.root / "_local"
+        self.transport = transport
+        self.ask = ask or (lambda question: input(question).strip().lower())
+        self.say = say
+
+    # ----- state on disk (never synced) -----
+
+    def _read_json(self, name, default):
+        try:
+            return json.loads((self.local / name).read_text())
+        except (OSError, ValueError):
+            return default
+
+    def _write_json(self, name, data, private=False):
+        self.local.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = self.local / f".{name}.{secrets.token_hex(4)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if private else 0o644)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.local / name)
+        if private:
+            os.chmod(self.local / name, 0o600)
+
+    @property
+    def config(self):
+        return self._read_json("cliente.json", {})
+
+    @property
+    def state(self):
+        return self._read_json("cliente-estado.json",
+                               {"base": {}, "queue": [], "candidates": [], "conflicts": []})
+
+    def _save_state(self, state):
+        self._write_json("cliente-estado.json", state)
+
+    def _transport(self):
+        if self.transport is not None:
+            return self.transport
+        config = self.config
+        token = self._read_json("cliente-credenciales.json", {}).get("token", "")
+        if not config.get("url") or not token:
+            raise Refused(0, {"error": "este equipo no está enrolado: ejecuta cliente.py enroll --url <consola>"})
+        return HttpTransport(config["url"], token)
+
+    def call(self, method, path, query=None, body=None):
+        status, data = self._transport().request(method, path, query, body)
+        if status >= 400 and status != 409:
+            raise Refused(status, data)
+        return status, data
+
+    # ----- enrolment -----
+
+    def enroll(self, url, token):
+        transport = HttpTransport(url, token)
+        status, data = transport.request("POST", "/api/sync/session", body={"client_version": "cliente/1"})
+        if status != 200:
+            raise Refused(status, data)
+        self.transport = transport
+        self._write_json("cliente.json", {"url": url.rstrip("/"), "device": data["device"],
+                                          "profile": data["profile"], "scopes": data["scopes"]})
+        self._write_json("cliente-credenciales.json", {"token": token}, private=True)
+        self._write_scope_note(data)
+        transport.request("POST", "/api/sync/session/end",
+                          body={"session_id": data["session_id"], "summary": "enroll"})
+        return data
+
+    def _write_scope_note(self, session):
+        profile = session.get("profile") or self.config.get("profile", "?")
+        lines = ["# Alcance de este equipo", "",
+                 f"Dispositivo: {session.get('device') or self.config.get('device', '?')} (perfil {profile}).",
+                 "Ámbitos que baja: común y personal (conocimiento, nunca código)."]
+        if profile == "empresa":
+            lines += ["Este equipo no escribe nada en la consola personal.",
+                      "Lo de empresa vive solo aquí y nunca sube, ni como propuesta.",
+                      "Solo una lección genérica aprobada a mano cruza, como propuesta sin revisar."]
+        else:
+            lines += ["Este equipo lee y escribe común y personal."]
+        lines += ["", "Skills: el catálogo está en `_local/catalogo-skills.jsonl` (una línea por skill,",
+                  "para buscar con grep y recomendar). No lo cargues entero en contexto;",
+                  "baja una skill concreta solo cuando el dueño lo diga: cliente.py skill get <id>."]
+        self.local.mkdir(parents=True, exist_ok=True)
+        (self.local / "alcance.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # ----- local scan -----
+
+    def local_files(self):
+        """{path: sha} of syncable knowledge here, plus what was ignored and why it matters."""
+        found, ignored = {}, []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            base = Path(dirpath)
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in NEVER_DIRS
+                           and not (base / d).is_symlink()]
+            for name in filenames:
+                path = base / name
+                rel = path.relative_to(self.root).as_posix()
+                if path.is_symlink() or not syncable_local(rel):
+                    if not rel.startswith(("skills/", "_local/", "_propuestas/")) and not name.startswith("."):
+                        ignored.append(rel)
+                    continue
+                if path.stat().st_size > MAX_FILE:
+                    ignored.append(rel)
+                    continue
+                found[rel] = sha(path.read_bytes())
+        return found, sorted(ignored)
+
+    def _write_local(self, rel, content):
+        target = self.root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, target)
+
+    # ----- catalogue: know what exists, load whole only on demand -----
+
+    def _save_catalogue(self, skills):
+        self.local.mkdir(parents=True, exist_ok=True)
+        lines = [json.dumps(s, ensure_ascii=False) for s in skills]
+        (self.local / "catalogo-skills.jsonl").write_text("\n".join(lines) + ("\n" if lines else ""),
+                                                         encoding="utf-8")
+        return len(skills)
+
+    def catalogue(self):
+        try:
+            return [json.loads(line) for line in
+                    (self.local / "catalogo-skills.jsonl").read_text().splitlines() if line.strip()]
+        except (OSError, ValueError):
+            return []
+
+    def skill_get(self, skill_id):
+        _, data = self.call("GET", "/api/sync/skill", query={"id": skill_id})
+        for f in data["files"]:
+            if f["path"].startswith("skills/") and f["path"].endswith(".md"):
+                self._write_local(f["path"], f["content"])
+        return [f["path"] for f in data["files"]]
+
+    # ----- pull: remote wins only where local did not move -----
+
+    def pull(self, dry_run=False):
+        _, manifest = self.call("GET", "/api/sync/manifest")
+        state = self.state
+        base = dict(state["base"])
+        local, _ = self.local_files()
+        remote = {f["path"]: f for f in manifest["files"]}
+        report = {"downloaded": [], "conflicts": [], "deleted": [], "unchanged": 0}
+        for rel, entry in sorted(remote.items()):
+            if local.get(rel) == entry["sha"]:
+                base[rel] = entry["sha"]
+                report["unchanged"] += 1
+            elif local.get(rel) == base.get(rel) or (rel not in local and rel not in base):
+                report["downloaded"].append(rel)
+                if not dry_run:
+                    _, got = self.call("GET", "/api/sync/file", query={"path": rel})
+                    self._write_local(rel, got["content"])
+                    base[rel] = got["sha"]
+            else:
+                report["conflicts"].append(rel)
+                if not dry_run:
+                    _, got = self.call("GET", "/api/sync/file", query={"path": rel})
+                    copy = self.root / "_propuestas" / f"conflicto-{rel.replace('/', '__')}" / rel
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    copy.write_text(got["content"], encoding="utf-8")
+        for rel in sorted(set(base) - set(remote)):
+            if local.get(rel) == base.get(rel):
+                report["deleted"].append(rel)
+                if not dry_run:
+                    (self.root / rel).unlink(missing_ok=True)
+                    del base[rel]
+            elif rel in local:
+                report["conflicts"].append(rel)
+            else:
+                base.pop(rel, None)
+        if not dry_run:
+            state["base"] = base
+            state["conflicts"] = sorted(set(report["conflicts"]))
+            self._save_state(state)
+            report["skills"] = self._save_catalogue(manifest.get("skills", []))
+            self._write_scope_note({})
+        return report
+
+    # ----- push: own devices only; a conflict becomes a proposal, never an overwrite -----
+
+    def _pending_changes(self, state):
+        local, ignored = self.local_files()
+        base = state["base"]
+        changes = []
+        for rel in sorted(set(local) | set(base)):
+            if local.get(rel) == base.get(rel):
+                continue
+            content = (self.root / rel).read_text(encoding="utf-8") if rel in local else None
+            changes.append({"path": rel, "base_sha": base.get(rel), "content": content})
+        return changes, ignored
+
+    def push(self, dry_run=False):
+        if self.config.get("profile") == "empresa":
+            return {"refused": "equipo de empresa: no escribe nada en la consola", "results": []}
+        state = self.state
+        changes, ignored = self._pending_changes(state)
+        report = {"results": [], "ignored": ignored, "queued": False}
+        if dry_run or not changes:
+            report["would_push"] = [c["path"] for c in changes]
+            return report
+        for start in range(0, len(changes), 100):
+            batch = changes[start:start + 100]
+            key = "cliente-" + sha(json.dumps(batch, sort_keys=True).encode())[:32]
+            try:
+                _, data = self.call("POST", "/api/sync/changes",
+                                    body={"idempotency_key": key, "changes": batch})
+            except Offline:
+                state = self.state
+                if not any(q["key"] == key for q in state["queue"]):
+                    state["queue"].append({"kind": "changes", "key": key,
+                                           "body": {"idempotency_key": key, "changes": batch}})
+                    self._save_state(state)
+                report["queued"] = True
+                return report
+            report["results"] += self._absorb(state, batch, data)
+            state = self.state
+        return report
+
+    def _absorb(self, state, batch, data):
+        """Fold a batch answer into the base state; ask about unknown projects, propose conflicts."""
+        by_path = {c["path"]: c for c in batch}
+        out = []
+        for result in data.get("results", []):
+            rel, kind = result["path"], result["result"]
+            if kind in ("created", "updated"):
+                state["base"][rel] = result["sha"]
+            elif kind == "deleted":
+                state["base"].pop(rel, None)
+            elif kind == "ask":
+                answer = self.ask(f"¿El proyecto «{result['project']}» es personal o de empresa? "
+                                  "Su conocimiento solo sube si es personal. [personal/empresa] ")
+                if answer in ("personal", "empresa"):
+                    self.call("POST", "/api/sync/projects/decide",
+                              body={"slug": result["project"], "scope": answer})
+                    result = {**result, "result": f"decidido-{answer}"}
+                    if answer == "personal":
+                        retry = self.push()
+                        out += retry["results"]
+                else:
+                    result = {**result, "result": "sin-respuesta"}
+            elif kind == "conflict":
+                local = by_path[rel]["content"]
+                if local is not None:
+                    key = "conflicto-" + sha((rel + local).encode())[:32]
+                    try:
+                        self.call("POST", "/api/sync/proposals", body={
+                            "idempotency_key": key, "title": f"Conflicto en {rel}",
+                            "reason": "cambió en los dos sitios; la versión local espera revisión, nada se ha pisado",
+                            "files": [{"path": rel, "content": local}]})
+                        result = {**result, "result": "conflicto-propuesto"}
+                    except Offline:
+                        state["queue"].append({"kind": "proposals", "key": key, "body": {
+                            "idempotency_key": key, "title": f"Conflicto en {rel}",
+                            "reason": "conflicto sin conexión", "files": [{"path": rel, "content": local}]}})
+            out.append(result)
+        self._save_state(state)
+        return out
+
+    # ----- offline queue -----
+
+    def flush_queue(self):
+        sent = []
+        while True:
+            state = self.state
+            if not state["queue"]:
+                break
+            item = state["queue"][0]
+            path = {"changes": "/api/sync/changes", "proposals": "/api/sync/proposals",
+                    "ideas": "/api/sync/ideas"}[item["kind"]]
+            try:
+                _, data = self.call("POST", path, body=item["body"])
+            except Offline:
+                break
+            state = self.state
+            state["queue"] = state["queue"][1:]
+            self._save_state(state)
+            if item["kind"] == "changes":
+                self._absorb(self.state, item["body"]["changes"], data)
+            sent.append(item["kind"])
+        return {"sent": sent, "kept": len(self.state["queue"])}
+
+    def sync(self, dry_run=False):
+        report = {"pull": self.pull(dry_run=dry_run)}
+        if not dry_run:
+            report["queue"] = self.flush_queue()
+        if self.config.get("profile") != "empresa":
+            report["push"] = self.push(dry_run=dry_run)
+        return report
+
+    # ----- proposals and candidates -----
+
+    def propose(self, title, reason, files):
+        """files: [(destination path, content)]. Own: upload now. Empresa: local candidate."""
+        body = {"idempotency_key": "propuesta-" + sha(json.dumps(
+                    [title, files], sort_keys=True).encode())[:32],
+                "title": title, "reason": reason,
+                "files": [{"path": rel, "content": content} for rel, content in files]}
+        if self.config.get("profile") == "empresa":
+            state = self.state
+            state["candidates"].append({"title": title, "reason": reason, "body": body,
+                                        "t": int(time.time()), "approved": False})
+            self._save_state(state)
+            return {"queued_local": True, "candidates": len(state["candidates"])}
+        try:
+            _, data = self.call("POST", "/api/sync/proposals", body=body)
+            return data
+        except Offline:
+            state = self.state
+            state["queue"].append({"kind": "proposals", "key": body["idempotency_key"], "body": body})
+            self._save_state(state)
+            return {"queued_offline": True}
+
+    def approve(self):
+        """Company device: show each candidate and ask. Only an explicit yes crosses."""
+        state = self.state
+        sent, kept = [], []
+        for candidate in state["candidates"]:
+            paths = ", ".join(f["path"] for f in candidate["body"]["files"])
+            self.say(f"Candidata: {candidate['title']} ({paths}) — {candidate['reason']}")
+            for f in candidate["body"]["files"]:
+                self.say(f["content"][:600])
+            answer = self.ask("¿Es una lección genérica, sin detalle interno, y la apruebas para subirla "
+                              "como propuesta sin revisar? [sí/no] ")
+            if answer in ("sí", "si", "s", "yes"):
+                try:
+                    _, data = self.call("POST", "/api/sync/proposals", body=candidate["body"])
+                    sent.append(data.get("name", candidate["title"]))
+                except Offline:
+                    state["queue"].append({"kind": "proposals",
+                                           "key": candidate["body"]["idempotency_key"],
+                                           "body": candidate["body"]})
+                    sent.append(candidate["title"] + " (en cola sin conexión)")
+            else:
+                kept.append(candidate)
+        state["candidates"] = kept
+        self._save_state(state)
+        return {"sent": sent, "kept": len(kept)}
+
+    # ----- ideas -----
+
+    def idea_add(self, title, text, project=None, approved_generic=False):
+        if self.config.get("profile") == "empresa" and (project or not approved_generic):
+            folder = self.local / "ideas-empresa"
+            folder.mkdir(parents=True, exist_ok=True)
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
+            path = folder / f"{time.strftime('%Y-%m-%d')}-{slug}.md"
+            path.write_text(f"# {title}\n\n{text}\n", encoding="utf-8")
+            return {"local_only": str(path.relative_to(self.root)),
+                    "aviso": "idea de empresa: se queda en este equipo y no sube"}
+        body = {"idempotency_key": "idea-" + sha((title + text).encode())[:32],
+                "title": title, "text": text, "project": project or "",
+                "approved_generic": approved_generic}
+        try:
+            _, data = self.call("POST", "/api/sync/ideas", body=body)
+            return data
+        except Offline:
+            state = self.state
+            state["queue"].append({"kind": "ideas", "key": body["idempotency_key"], "body": body})
+            self._save_state(state)
+            return {"queued_offline": True}
+
+    # ----- status -----
+
+    def status(self):
+        state = self.state
+        changes, ignored = self._pending_changes(state)
+        return {"device": self.config.get("device"), "profile": self.config.get("profile"),
+                "url": self.config.get("url"), "tracked": len(state["base"]),
+                "local_changes": [c["path"] for c in changes], "ignored": ignored,
+                "queued": len(state["queue"]), "candidates": len(state["candidates"]),
+                "conflicts": state.get("conflicts", []), "skills_catalogued": len(self.catalogue())}
+
+
+def _print_report(report):
+    print(json.dumps(report, ensure_ascii=False, indent=1))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Cliente de sincronización de conocimiento (sin dependencias)")
+    parser.add_argument("--root", default=os.environ.get("AICONSOLE_HOME") or ".",
+                        help="carpeta del dueño (réplica local)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    enroll = sub.add_parser("enroll", help="dar de alta este equipo (el token lo tecleas tú)")
+    enroll.add_argument("--url", required=True)
+    for name in ("status", "pull", "push", "sync", "approve"):
+        p = sub.add_parser(name)
+        if name in ("pull", "push", "sync"):
+            p.add_argument("--dry-run", action="store_true")
+    propose = sub.add_parser("propose", help="proponer conocimiento para revisar en la consola")
+    propose.add_argument("--titulo", required=True)
+    propose.add_argument("--motivo", default="")
+    propose.add_argument("--texto", help="contenido, si no se leen archivos")
+    propose.add_argument("--destino", help="ruta destino del --texto")
+    propose.add_argument("files", nargs="*")
+    idea = sub.add_parser("idea", help="capturar una idea")
+    idea_sub = idea.add_subparsers(dest="idea_cmd", required=True)
+    add = idea_sub.add_parser("add")
+    add.add_argument("--titulo", required=True)
+    add.add_argument("--texto", required=True)
+    add.add_argument("--proyecto")
+    add.add_argument("--aprobada-generica", action="store_true",
+                     help="solo empresa: idea genérica aprobada a mano en este equipo")
+    skills = sub.add_parser("skills", help="catálogo local de skills (buscar sin cargar ninguna)")
+    skills.add_argument("buscar", nargs="*")
+    skill = sub.add_parser("skill", help="bajar una skill entera, solo cuando lo digas")
+    skill.add_argument("skill_cmd", choices=["get"])
+    skill.add_argument("id")
+    args = parser.parse_args(argv)
+    client = Client(args.root)
+    try:
+        if args.cmd == "enroll":
+            token = getpass.getpass("Token del dispositivo (no se muestra): ").strip()
+            data = client.enroll(args.url, token)
+            print(f"Equipo «{data['device']}» enrolado (perfil {data['profile']}). "
+                  f"Ahora: cliente.py pull")
+        elif args.cmd == "status":
+            _print_report(client.status())
+        elif args.cmd in ("pull", "push", "sync"):
+            _print_report(getattr(client, args.cmd)(dry_run=args.dry_run))
+        elif args.cmd == "approve":
+            _print_report(client.approve())
+        elif args.cmd == "propose":
+            if args.texto is not None:
+                if not args.destino:
+                    parser.error("propose --texto necesita --destino")
+                files = [(args.destino, args.texto)]
+            else:
+                files = [(rel, (client.root / rel).read_text(encoding="utf-8")) for rel in args.files]
+            _print_report(client.propose(args.titulo, args.motivo, files))
+        elif args.cmd == "idea":
+            _print_report(client.idea_add(args.titulo, args.texto, args.proyecto, args.aprobada_generica))
+        elif args.cmd == "skills":
+            needle = " ".join(args.buscar).lower()
+            for entry in client.catalogue():
+                line = f"{entry['id']}: {entry['description']}"
+                if not needle or needle in line.lower():
+                    print(line)
+        elif args.cmd == "skill":
+            paths = client.skill_get(args.id)
+            print("Skill bajada (solo Markdown): " + ", ".join(paths))
+    except Offline:
+        print("Sin conexión: lo pendiente queda en cola local y se vacía al volver la red.", file=sys.stderr)
+        return 1
+    except Refused as e:
+        print(f"No se pudo: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

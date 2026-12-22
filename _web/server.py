@@ -1304,6 +1304,16 @@ def sync_route(state, method, path, q, body, token, ip):
         return 200, {"session_id": session_id, "device": device["name"], "profile": device["profile"],
                      "scopes": granted, "expires_in": SYNC_SESSION_TTL}, device, {}
     _sync_session(state, device, session_id)
+    if route == ("POST", "/api/sync/projects/decide"):
+        # The first-upload question, answered on an own device and recorded on the server.
+        # A company device never decides: unknown there stays empresa/local by default.
+        if device["profile"] != "propio":
+            raise ApiError(403, "desde la empresa no se decide de quién es un proyecto")
+        try:
+            slug = state.registry.decide(str(body.get("slug") or ""), body.get("scope"))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        return 200, {"slug": slug, "scope": body.get("scope")}, device, {"project": slug}
     if route == ("POST", "/api/sync/session/end"):
         session = state.sessions.pop(session_id, None) if session_id else None
         return 200, {"ok": True, "closed": bool(session)}, device, {"summary": str(body.get("summary") or "")[:200]}
@@ -1339,7 +1349,9 @@ def sync_route(state, method, path, q, body, token, ip):
             else:
                 status, data = _sync_proposals(state, device, body)
                 extra = {"proposal": data["name"], "paths": data["files"]}
-            state.idem_put(store_key, fingerprint, status, data)
+            # An "ask" answer is not cached: after the owner decides, the same batch must be rejudged.
+            if not (isinstance(data, dict) and any(r.get("result") == "ask" for r in data.get("results", []))):
+                state.idem_put(store_key, fingerprint, status, data)
             return status, data, device, extra
     raise ApiError(404, "unknown route")
 

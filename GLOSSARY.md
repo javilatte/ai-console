@@ -19,3 +19,4 @@ Los términos que usamos igual el dueño y el agente. En el código, el nombre d
 | dispositivo | Un equipo dado de alta para sincronizar, con perfil obligatorio propio o empresa ligado a su token revocable. | `Devices` (`_web/sync.py`) |
 | catálogo de skills | Una línea por skill (nombre, qué hace, cuándo conviene) para que la IA sepa qué hay y pueda recomendarla sin cargarla; la skill entera solo se baja cuando el dueño lo dice. | `skill_catalog` (`_web/sync.py`) |
 | idea | Algo que el dueño pasa en conversación («añade esto a ideas») y puede acabar en el plan de un proyecto, solo como propuesta revisable. | `ideas/` |
+| cliente | El script sin dependencias que sincroniza la carpeta de un equipo con la consola por HTTPS. Ningún cliente hace Git. | `_tools/cliente.py` |
