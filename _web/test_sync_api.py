@@ -307,8 +307,10 @@ class SyncApi(unittest.TestCase):
             status, data = self.api(method, path, muse, q=q, body=body)
             self.assertEqual(status, 403, (path, data))
         status, data = self.api("POST", "/api/sync/ideas", muse, body={
-            "idempotency_key": "i1", "title": "Mapa de deuda", "text": "Enseñarlo al abrir."})
+            "idempotency_key": "i1", "title": "Mapa de deuda ¿pública?", "text": "Enseñarlo al abrir."})
         self.assertEqual(status, 201, data)
+        self.assertTrue(data["path"].endswith("-mapa-de-deuda-publica.md"), data["path"])
+        self.assertEqual(data["proposal"], "muse-idea-mapa-de-deuda-publica")
         self.assertFalse((self.here / "ideas").exists())  # nothing enters the folder unreviewed
         landed = self.here / "_propuestas" / data["proposal"] / data["path"]
         self.assertIn("origen: muse (ideas)", landed.read_text())

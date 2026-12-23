@@ -17,6 +17,7 @@ Safety rules (each one has a test in test_server.py):
   - A write needs the hash of the version that was loaded. If the file changed meanwhile: 409.
   - Git and the checks run with fixed argument lists. User text is never put in a shell.
 """
+import unicodedata
 import argparse
 import fcntl
 import http.cookies
@@ -42,6 +43,11 @@ import auth  # noqa: E402
 import layers  # noqa: E402
 import sync as syncmod  # noqa: E402
 import webauthn  # noqa: E402
+
+def ascii_fold(text):
+    """Lowercase without accents, so a name from «Genérica» reads generica, not gen-rica."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+
 
 PRODUCT = layers.PRODUCT  # this repo: flows, agents, skills, assistants, tools
 ROOT = layers.home()  # the owner's folder (the same folder unless AICONSOLE_HOME says otherwise)
@@ -684,7 +690,7 @@ IDEA_STATES = ("nueva", "en-revision", "aceptada", "descartada", "incorporada")
 
 
 def _idea_slug(title):
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_fold(title)).strip("-")[:48] or "idea"
     return slug
 
 
@@ -1314,7 +1320,7 @@ def _sync_proposals(state, device, body):
 
 def _store_proposal(state, device, title, reason, checked):
     """Write a checked set [(path, content, scope)] into the review tray, its origin kept apart."""
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "propuesta"
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_fold(title)).strip("-")[:40] or "propuesta"
     name = f"{device['name']}-{slug}"
     base = ROOT / "_propuestas" / name
     suffix = 2

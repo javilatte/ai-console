@@ -21,6 +21,7 @@ propuesta sin revisar. Sin conexión, todo se encola en _local/ y se vacía al v
 El token lo tecleas tú al enrolar; queda en _local/cliente-credenciales.json (0600),
 fuera de todo lo sincronizado, y nunca se imprime.
 """
+import unicodedata
 import argparse
 import getpass
 import hashlib
@@ -34,6 +35,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+def ascii_fold(text):
+    """Lowercase without accents, so a name from «Genérica» reads generica, not gen-rica."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+
 
 EDIT_SUFFIXES = {".md"}  # only Markdown travels, as on the server
 NEVER_DIRS = {"_local", "_propuestas", ".git", "skills"}  # skills travel as a catalogue, not as files
@@ -563,7 +569,7 @@ class Client:
         """Own device: the idea is saved on the console. Company device: with a project it stays
         here; without one it becomes a candidate that crosses only through approve()."""
         if self.config.get("profile") == "empresa" and not project:
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
+            slug = re.sub(r"[^a-z0-9]+", "-", ascii_fold(title)).strip("-")[:48] or "idea"
             rel = f"ideas/{time.strftime('%Y-%m-%d')}-{slug}.md"
             content = "\n".join(["---", f"titulo: {title}", "estado: nueva", "ambito: comun",
                                  f"origen: {self.config.get('device', '?')} (empresa)",
@@ -575,7 +581,7 @@ class Client:
         if self.config.get("profile") == "empresa":
             folder = self.local / "ideas-empresa"
             folder.mkdir(parents=True, exist_ok=True)
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
+            slug = re.sub(r"[^a-z0-9]+", "-", ascii_fold(title)).strip("-")[:48] or "idea"
             path = folder / f"{time.strftime('%Y-%m-%d')}-{slug}.md"
             path.write_text(f"# {title}\n\n{text}\n", encoding="utf-8")
             return {"local_only": str(path.relative_to(self.root)),
