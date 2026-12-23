@@ -37,6 +37,8 @@ from pathlib import Path
 EDIT_SUFFIXES = {".md"}  # only Markdown travels, as on the server
 NEVER_DIRS = {"_local", "_propuestas", ".git", "skills"}  # skills travel as a catalogue, not as files
 MAX_FILE = 1_000_000
+CLIENT_VERSION = "cliente/2"
+BATCH = 100  # paths per download call
 # A pull that would delete more than this share of what is tracked (and more than a handful) stops
 # and asks for --borrar: an empty manifest from a misconfigured console must not empty the folder.
 MASS_DELETE_SHARE = 0.2
@@ -105,17 +107,18 @@ class HttpTransport:
         self.url = url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.session_id = None  # sent as X-Sync-Session, never in a URL
 
     def request(self, method, path, query=None, body=None):
         url = self.url + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
         data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-        request = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": f"Bearer {self.token}",
-            "Content-Type": "application/json",
-            "User-Agent": "ai-console-cliente/1",
-        })
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
+                   "User-Agent": "ai-console-cliente/1"}
+        if self.session_id:
+            headers["X-Sync-Session"] = self.session_id
+        request = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 return response.status, json.loads(response.read() or b"{}")
@@ -176,10 +179,38 @@ class Client:
         token = self._read_json("cliente-credenciales.json", {}).get("token", "")
         if not config.get("url") or not token:
             raise Refused(0, {"error": "este equipo no está enrolado: ejecuta cliente.py enroll --url <consola>"})
-        return HttpTransport(config["url"], token)
+        self.transport = HttpTransport(config["url"], token)
+        return self.transport
+
+    def _open(self):
+        """One session per run of the client: the console sees it live and can cut it at once."""
+        transport = self._transport()
+        transport.session_id = None
+        status, data = transport.request("POST", "/api/sync/session", body={"client_version": CLIENT_VERSION})
+        if status != 200:
+            raise Refused(status, data)
+        transport.session_id = data["session_id"]
+        return data
+
+    def close(self, summary=""):
+        """End the session, if one is open. Offline it just expires on the console."""
+        transport = self.transport
+        if transport is None or not getattr(transport, "session_id", None):
+            return
+        try:
+            transport.request("POST", "/api/sync/session/end", body={"summary": summary[:200]})
+        except Offline:
+            pass
+        transport.session_id = None
 
     def call(self, method, path, query=None, body=None):
-        status, data = self._transport().request(method, path, query, body)
+        transport = self._transport()
+        if not getattr(transport, "session_id", None):
+            self._open()
+        status, data = transport.request(method, path, query, body)
+        if status == 401 and "sesión" in str(data.get("error", "")):
+            self._open()  # it expired between calls: one new session, then the answer stands
+            status, data = transport.request(method, path, query, body)
         if status >= 400 and status != 409:
             raise Refused(status, data)
         return status, data
@@ -188,16 +219,13 @@ class Client:
 
     def enroll(self, url, token):
         transport = HttpTransport(url, token)
-        status, data = transport.request("POST", "/api/sync/session", body={"client_version": "cliente/1"})
-        if status != 200:
-            raise Refused(status, data)
         self.transport = transport
+        data = self._open()
         self._write_json("cliente.json", {"url": url.rstrip("/"), "device": data["device"],
                                           "profile": data["profile"], "scopes": data["scopes"]})
         self._write_json("cliente-credenciales.json", {"token": token}, private=True)
         self._write_scope_note(data)
-        transport.request("POST", "/api/sync/session/end",
-                          body={"session_id": data["session_id"], "summary": "enroll"})
+        self.close("enroll")
         return data
 
     def _write_scope_note(self, session):
@@ -305,14 +333,14 @@ class Client:
                 report["unchanged"] += 1
             elif local.get(rel) == base.get(rel) or (rel not in local and rel not in base):
                 report["downloaded"].append(rel)
-                if not dry_run:
-                    _, got = self.call("GET", "/api/sync/file", query={"path": rel})
-                    self._write_local(rel, got["content"])
-                    base[rel] = got["sha"]
             else:
                 report["conflicts"].append(rel)
-                if not dry_run:
-                    _, got = self.call("GET", "/api/sync/file", query={"path": rel})
+        if not dry_run:
+            for rel, got in self._download(report["downloaded"] + report["conflicts"]).items():
+                if rel in report["downloaded"]:
+                    self._write_local(rel, got["content"])
+                    base[rel] = got["sha"]
+                else:
                     self._target(rel)  # a valid path, checked before it names a folder
                     copy = self.root / "_propuestas" / f"conflicto-{rel.replace('/', '__')}" / rel
                     copy.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +364,20 @@ class Client:
             report["skills"] = self._save_catalogue(manifest.get("skills", []))
             self._write_scope_note({})
         return report
+
+    def _download(self, paths):
+        """{path: file} in batches: a first pull is a handful of calls, not hundreds."""
+        out, todo = {}, list(paths)
+        while todo:
+            chunk, todo = todo[:BATCH], todo[BATCH:]
+            _, data = self.call("POST", "/api/sync/files", body={"paths": chunk})
+            for f in data["files"]:
+                if f["path"] in chunk:
+                    out[f["path"]] = f
+            todo = list(data.get("more") or []) + todo
+            if data.get("more") and not data["files"]:
+                raise Refused(0, {"error": "la consola no devuelve archivos; para y revisa"})
+        return out
 
     # ----- push: own devices only; a conflict becomes a proposal, never an overwrite -----
 
@@ -589,6 +631,13 @@ def main(argv=None):
     skill.add_argument("id")
     args = parser.parse_args(argv)
     client = Client(args.root)
+    try:
+        return _run(client, args, parser)
+    finally:
+        client.close(args.cmd)
+
+
+def _run(client, args, parser):
     try:
         if args.cmd == "enroll":
             token = getpass.getpass("Token del dispositivo (no se muestra): ").strip()

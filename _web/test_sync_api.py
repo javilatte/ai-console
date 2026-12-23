@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -19,6 +20,17 @@ import sync  # noqa: E402
 
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def with_session(state, method, path, q, body, token, ip):
+    """A call as a client makes it: inside a sync session, opened here unless the test brings one."""
+    q, body = dict(q or {}), dict(body or {})
+    if not path.startswith("/api/sync/session") and not q.get("session_id") and not body.get("session_id"):
+        status, opened = server.sync_call(state, "POST", "/api/sync/session", {}, {}, token, ip)
+        if status != 200:
+            return status, opened
+        q["session_id"] = opened["session_id"]
+    return server.sync_call(state, method, path, q, body, token, ip)
 
 
 class SyncApi(unittest.TestCase):
@@ -70,7 +82,7 @@ class SyncApi(unittest.TestCase):
         self.tmp.cleanup()
 
     def api(self, method, path, token, q=None, body=None, ip="127.0.0.1"):
-        return server.sync_call(self.state, method, path, q or {}, body or {}, token, ip)
+        return with_session(self.state, method, path, q, body, token, ip)
 
     def manifest(self, token):
         status, data = self.api("GET", "/api/sync/manifest", token)
@@ -222,6 +234,32 @@ class SyncApi(unittest.TestCase):
         self.assertEqual(status, 422, data)
         self.assertFalse((self.state.portal_dir / "propuestas.json").exists())
 
+    def test_every_call_needs_a_live_session(self):
+        status, data = server.sync_call(self.state, "GET", "/api/sync/manifest", {}, {}, self.home)
+        self.assertEqual(status, 401, data)
+        status, data = server.sync_call(self.state, "GET", "/api/sync/manifest", {"session_id": "inventada"}, {}, self.home)
+        self.assertEqual(status, 401, data)
+        _, opened = server.sync_call(self.state, "POST", "/api/sync/session", {}, {}, self.home)
+        sid = {"session_id": opened["session_id"]}
+        self.assertEqual(server.sync_call(self.state, "GET", "/api/sync/manifest", sid, {}, self.home)[0], 200)
+        # another device cannot ride on it
+        self.assertEqual(server.sync_call(self.state, "GET", "/api/sync/manifest", sid, {}, self.work)[0], 401)
+        server.sync_call(self.state, "POST", "/api/sync/session/end", {}, sid, self.home)
+        self.assertEqual(server.sync_call(self.state, "GET", "/api/sync/manifest", sid, {}, self.home)[0], 401)
+
+    def test_files_come_in_batches_and_hidden_ones_are_just_missing(self):
+        status, data = self.api("POST", "/api/sync/files", self.work, body={"paths": [
+            "AGENTS.md", "proyectos/optimia/notas.md", "proyectos/empresa/secreto.md", "no/esta.md", "../x.md"]})
+        self.assertEqual(status, 200, data)
+        self.assertEqual([f["path"] for f in data["files"]], ["AGENTS.md", "proyectos/optimia/notas.md"])
+        self.assertEqual(data["missing"], ["proyectos/empresa/secreto.md", "no/esta.md", "../x.md"])
+        self.assertEqual(data["more"], [])
+        with mock.patch.object(server, "MAX_BATCH_BYTES", 12):
+            _, data = self.api("POST", "/api/sync/files", self.home, body={"paths": ["AGENTS.md", "memoria/trabajo/commits.md"]})
+        self.assertEqual(([f["path"] for f in data["files"]], data["more"]), (["AGENTS.md"], ["memoria/trabajo/commits.md"]))
+        status, _ = self.api("POST", "/api/sync/files", self.home, body={"paths": ["a.md"] * 201})
+        self.assertEqual(status, 400)
+
     def test_revoked_token_and_throttle(self):
         _, token = self.state.devices.create("temporal", "propio")
         status, _ = self.api("GET", "/api/sync/manifest", token)
@@ -282,6 +320,14 @@ class SyncApi(unittest.TestCase):
                 urllib.request.urlopen(url, timeout=5)
             self.assertEqual(caught.exception.code, 401)
             request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(request, timeout=5)
+            self.assertEqual(caught.exception.code, 401)  # a valid token still needs a session
+            opening = urllib.request.Request(url.replace("manifest", "session"), data=b"{}", method="POST",
+                                             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+            with urllib.request.urlopen(opening, timeout=5) as response:
+                session = json.loads(response.read())["session_id"]
+            request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "X-Sync-Session": session})
             with urllib.request.urlopen(request, timeout=5) as response:
                 data = json.loads(response.read())
             self.assertIn("AGENTS.md", [f["path"] for f in data["files"]])

@@ -16,6 +16,17 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def with_session(state, method, path, q, body, token, ip):
+    """A call as a client makes it: inside a sync session, opened here unless the test brings one."""
+    q, body = dict(q or {}), dict(body or {})
+    if not path.startswith("/api/sync/session") and not q.get("session_id") and not body.get("session_id"):
+        status, opened = server.sync_call(state, "POST", "/api/sync/session", {}, {}, token, ip)
+        if status != 200:
+            return status, opened
+        q["session_id"] = opened["session_id"]
+    return server.sync_call(state, method, path, q, body, token, ip)
+
+
 class Panel(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -54,7 +65,7 @@ class Panel(unittest.TestCase):
         return server.editor_call(method, path, q or {}, body or {}, self.state)
 
     def sync(self, method, path, token, body=None):
-        return server.sync_call(self.state, method, path, {}, body or {}, token, "127.0.0.1")
+        return with_session(self.state, method, path, {}, body, token, "127.0.0.1")
 
     def test_create_device_needs_a_profile_and_shows_the_token_once(self):
         status, data = self.web("POST", "/api/devices/create", {"name": "portatil"})
@@ -164,8 +175,8 @@ class Panel(unittest.TestCase):
 
     def test_activity_diff_shows_the_batch(self):
         _, home = self.state.devices.create("portatil", "propio")
-        _, entry = server.sync_call(self.state, "GET", "/api/sync/file",
-                                    {"path": "memoria/trabajo/commits.md"}, {}, home, "127.0.0.1")
+        _, entry = with_session(self.state, "GET", "/api/sync/file",
+                                {"path": "memoria/trabajo/commits.md"}, {}, home, "127.0.0.1")
         status, data = self.sync("POST", "/api/sync/changes", home, {
             "idempotency_key": "c1", "changes": [
                 {"path": "memoria/trabajo/commits.md", "base_sha": entry["sha"], "content": "# Commits\n\ndos\n"}]})

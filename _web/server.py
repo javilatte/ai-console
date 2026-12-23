@@ -951,7 +951,9 @@ def editor_call(method, path, q, body, state=None):
 # approved generic proposal crosses, by the proposals route. Nothing of empresa ever syncs,
 # and only knowledge travels, never project code (see sync.py for the scope rules).
 
-SYNC_SESSION_TTL = 15 * 60  # no heartbeat: an unclosed session simply expires
+SYNC_SESSION_TTL = 15 * 60  # sliding: each call extends it; an unclosed session simply expires
+MAX_BATCH_FILES = 200
+MAX_BATCH_BYTES = 8_000_000  # one answer; the client asks again for what is left
 MAX_CHANGES = 100
 MAX_IDEMPOTENCY = 500
 
@@ -1035,15 +1037,16 @@ def _sync_auth(state, token, ip):
 
 
 def _sync_session(state, device, session_id):
-    """Validate a sync session when the client sends one; a revoked device loses it at once."""
+    """Every call but opening one belongs to a live session; a revoked device loses it at once."""
     if not session_id:
-        return None
+        raise ApiError(401, "abre una sesión de sincronización primero")
     session = state.sessions.get(session_id)
     if (not session or session["device"] != device["id"] or session["expires"] < time.time()
             or session["epoch"] != state.devices.epoch_of(device["id"])):
         state.sessions.pop(session_id, None)
         raise ApiError(401, "la sesión de sincronización ha caducado")
     session["last"] = time.time()
+    session["expires"] = session["last"] + SYNC_SESSION_TTL
     return session
 
 
@@ -1087,6 +1090,31 @@ def _sync_file(state, device, rel):
     except UnicodeDecodeError:
         raise ApiError(415, "not a text file")
     return {"path": rel, "content": text, "sha": sha(data), "scope": scope}
+
+
+def _sync_files(state, device, body):
+    """Many files in one answer, so a first pull is a handful of calls, not hundreds.
+
+    Each path goes through the same checks as one file; what this device may not see is
+    reported as missing, like a file that does not exist. 'more' lists what did not fit."""
+    paths = body.get("paths")
+    if not isinstance(paths, list) or not paths or len(paths) > MAX_BATCH_FILES \
+            or not all(isinstance(p, str) for p in paths):
+        raise ApiError(400, f"paths es una lista de 1 a {MAX_BATCH_FILES} rutas")
+    files, missing, more, total = [], [], [], 0
+    for i, rel in enumerate(paths):
+        try:
+            entry = _sync_file(state, device, rel)
+        except ApiError:
+            missing.append(rel)
+            continue
+        size = len(entry["content"].encode("utf-8"))
+        if files and total + size > MAX_BATCH_BYTES:
+            more = paths[i:]
+            break
+        total += size
+        files.append(entry)
+    return {"files": files, "missing": missing, "more": more}
 
 
 def _sync_skill(state, device, skill_id):
@@ -1346,6 +1374,10 @@ def sync_route(state, method, path, q, body, token, ip):
     if route == ("GET", "/api/sync/file"):
         data = _sync_file(state, device, q.get("path", ""))
         return 200, data, device, {"paths": [data["path"]], "bytes": len(data["content"].encode("utf-8"))}
+    if route == ("POST", "/api/sync/files"):
+        data = _sync_files(state, device, body)
+        return 200, data, device, {"paths": [f["path"] for f in data["files"]],
+                                   "bytes": sum(len(f["content"].encode("utf-8")) for f in data["files"])}
     if route == ("GET", "/api/sync/skill"):
         data = _sync_skill(state, device, q.get("id", ""))
         return 200, data, device, {"skill": data["id"], "paths": [f["path"] for f in data["files"]]}

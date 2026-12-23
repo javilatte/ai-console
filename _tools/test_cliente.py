@@ -217,11 +217,13 @@ class ClientSync(unittest.TestCase):
                 self.paths = paths
 
             def request(self, method, path, query=None, body=None):
+                if path.startswith("/api/sync/session"):
+                    return 200, {"session_id": "s"}
                 if path == "/api/sync/manifest":
                     return 200, {"files": [{"path": p, "sha": "x"} for p in self.paths], "skills": []}
                 if path == "/api/sync/skill":
                     return 200, {"id": "x", "files": [{"path": "skills/../../fuera.md", "content": "x"}]}
-                return 200, {"path": query["path"], "content": "pwned\n", "sha": "y"}
+                return 200, {"files": [{"path": p, "content": "pwned\n", "sha": "y"} for p in body["paths"]], "more": []}
         bad = ["../fuera.md", "/etc/x.md", ".claude/settings.md", "_local/cliente.json", "a/../../b.md",
                "proyectos/x/run.py", "proyectos/Empresa/x.md"]
         client = cliente.Client(self.home_dir, transport=Hostile(bad + ["memoria/bien.md"]), say=lambda *a: None)
@@ -252,7 +254,7 @@ class ClientSync(unittest.TestCase):
 
         class Empty:
             def request(self, method, path, query=None, body=None):
-                return 200, {"files": [], "skills": []}
+                return 200, {"files": [], "skills": [], "session_id": "s"}
         home.transport = Empty()
         report = home.pull()
         self.assertEqual((report["deleted"], report["deletions_held"]), ([], tracked))
@@ -260,6 +262,36 @@ class ClientSync(unittest.TestCase):
         report = home.pull(allow_deletes=True)
         self.assertEqual(len(report["deleted"]), tracked)
         home.transport = real
+
+    def test_a_run_is_one_live_session_and_a_pull_is_a_few_calls(self):
+        for i in range(250):
+            (self.here / f"memoria/m{i:03}.md").write_text(f"{i}\n")
+        git(self.here, "add", "-A")
+        git(self.here, "commit", "-qm", "docs(memoria): many")
+        home = self.enrolled(self.home_dir, self.home_token)
+        calls = []
+        real = home.transport.request
+
+        def counted(method, path, query=None, body=None):
+            calls.append(path)
+            return real(method, path, query, body)
+        home.transport.request = counted
+        report = home.pull()
+        self.assertGreater(len(report["downloaded"]), 250)
+        self.assertEqual(calls.count("/api/sync/files"), 3)
+        self.assertEqual(calls.count("/api/sync/session"), 1)
+        self.assertNotIn("/api/sync/file", calls)
+        state = self.srv.cfg["sync"]
+        live = server.devices_panel(state)["sessions"]
+        self.assertEqual([s["device"] for s in live], ["portatil"])  # the console sees it while it runs
+        home.close("pull")
+        self.assertEqual(server.devices_panel(state)["sessions"], [])
+        # a session cut on the console (rotate) ends this run: the old token is dead too
+        home.pull()
+        sync.Devices(self.portal).revoke("portatil")
+        state.sessions.clear()
+        with self.assertRaises(cliente.Refused):
+            home.pull()
 
     def test_dry_run_writes_nothing(self):
         home = self.enrolled(self.home_dir, self.home_token)
