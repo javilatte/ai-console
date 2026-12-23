@@ -311,6 +311,18 @@ class ClientSync(unittest.TestCase):
         home.propose("Mi flujo", "", [("flujos/tarea/CONTEXT.md", "# Tarea mía\n")])
         self.assertEqual(len(server.proposals_list(self.srv.cfg["sync"])["sets"]), 1)
 
+    def test_a_hook_never_waits_and_a_new_project_stays_pending(self):
+        home = self.enrolled(self.home_dir, self.home_token)
+        home.pull()
+        new = self.home_dir / "proyectos/nuevo/notas.md"
+        new.parent.mkdir(parents=True)
+        new.write_text("x\n")
+        with mock.patch("builtins.input", side_effect=AssertionError("a hook must not read stdin")):
+            code = cliente.main(["--root", str(self.home_dir), "sync", "--sin-preguntar"])
+        self.assertEqual(code, 0)
+        self.assertFalse((self.here / "proyectos/nuevo/notas.md").exists())
+        self.assertEqual(sync.ProjectRegistry(self.portal).pending(), ["nuevo"])
+
     def test_dry_run_writes_nothing(self):
         home = self.enrolled(self.home_dir, self.home_token)
         report = home.pull(dry_run=True)

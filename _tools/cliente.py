@@ -6,6 +6,7 @@
     python3 -I _tools/cliente.py pull [--dry-run]     al empezar la sesión
     python3 -I _tools/cliente.py push [--dry-run]     al cerrar (solo equipo propio)
     python3 -I _tools/cliente.py sync [--dry-run]     bajar y, si es propio, subir
+        --sin-preguntar (en pull, push y sync): para los hooks de sesión, nunca espera respuesta
     python3 -I _tools/cliente.py propose --titulo "..." --motivo "..." ruta/destino.md [...]
     python3 -I _tools/cliente.py approve              equipo de empresa: aprobar candidatas una a una
     python3 -I _tools/cliente.py idea add --titulo "..." --texto "..." [--proyecto slug]
@@ -617,6 +618,8 @@ def main(argv=None):
         p = sub.add_parser(name)
         if name in ("pull", "push", "sync"):
             p.add_argument("--dry-run", action="store_true")
+            p.add_argument("--sin-preguntar", action="store_true",
+                           help="para los hooks: no pregunta nada; un proyecto nuevo no sube y espera en el panel")
         if name in ("pull", "sync"):
             p.add_argument("--borrar", action="store_true",
                            help="aceptar que la consola ha quitado muchos archivos y borrarlos aquí")
@@ -638,7 +641,8 @@ def main(argv=None):
     skill.add_argument("skill_cmd", choices=["get"])
     skill.add_argument("id")
     args = parser.parse_args(argv)
-    client = Client(args.root)
+    quiet = getattr(args, "sin_preguntar", False)
+    client = Client(args.root, ask=(lambda question: "") if quiet else None)
     try:
         return _run(client, args, parser)
     finally:

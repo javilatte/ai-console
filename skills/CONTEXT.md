@@ -10,6 +10,7 @@ Una sola lista, agrupada por uso. Vienen de dos sitios (las de Faradia, copiadas
 - `comprension`: que entiendas lo que se construye (no bloquea: lo pendiente es deuda).
 - `nuevo-proyecto`: da de alta un proyecto con su memoria.
 - `simplificar-texto`: aclara un texto con Simplified Technical English.
+- `capturar-idea`: guarda una idea que dictas en la consola. Solo si la invocas tú (`/capturar-idea`).
 
 **Escribir y cambiar código**
 - `ponytail`: el cambio mínimo que resuelve la tarea. `ponytail-review` revisa un cambio concreto; `ponytail-audit` audita el repo entero.
