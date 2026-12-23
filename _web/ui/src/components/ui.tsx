@@ -1,17 +1,23 @@
 // Small pieces shared by the views. Spell provides the buttons, badges and inputs; these only lay things out.
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Escape closes only the dialog on top: a confirmation over Settings must not close both.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const open = document.querySelectorAll('[role="dialog"]');
+      if (open[open.length - 1] === ref.current) onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 backdrop-blur-sm p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section role="dialog" aria-modal="true" aria-label={title} className={cn("w-full rounded-2xl bg-card border border-border shadow-2xl max-h-[85dvh] overflow-y-auto", wide ? "max-w-2xl" : "max-w-md")}>
+      <section ref={ref} role="dialog" aria-modal="true" aria-label={title} className={cn("w-full rounded-2xl bg-card border border-border shadow-2xl max-h-[85dvh] overflow-y-auto", wide ? "max-w-2xl" : "max-w-md")}>
         <header className="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 className="text-2xl">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-full p-1.5 text-muted-foreground hover:bg-muted">
@@ -24,7 +30,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   );
 }
 
-export function GhostButton({ className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+export function GhostButton({ className, ...props }: React.ComponentProps<"button">) {
   return (
     <button
       type="button"

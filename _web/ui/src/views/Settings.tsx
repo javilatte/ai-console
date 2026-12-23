@@ -4,6 +4,7 @@ import { passkeyMessage, passkeyRegister, passkeysAvailable } from "@/passkeys";
 import { RichButton } from "@/components/spell/rich-button";
 import { GhostButton, Modal } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { ask } from "@/components/confirm";
 
 export type Theme = "auto" | "light" | "dark";
 
@@ -33,7 +34,8 @@ export function Settings({ user, theme, setTheme, onLogout, onClose }: { user: s
   }
 
   async function remove(p: Passkey) {
-    if (!confirm(`¿Quitar la passkey «${p.label}»?`)) return;
+    if (!(await ask({ title: "Quitar la passkey", action: "Quitar", danger: true,
+      body: <p>«{p.label}» dejará de servir para entrar. Podrás añadirla de nuevo cuando quieras.</p> }))) return;
     await api("/api/passkey/remove", { id: p.id }).catch((e) => setError((e as Error).message));
     load();
   }

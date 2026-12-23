@@ -12,6 +12,7 @@ import { Devices } from "@/views/Devices";
 import { Ideas } from "@/views/Ideas";
 import { Proposals } from "@/views/Proposals";
 import { applyTheme, Settings, type Theme } from "@/views/Settings";
+import { ConfirmHost } from "@/components/confirm";
 
 type Tab = "files" | "knowledge" | "proposals" | "ideas" | "devices";
 type Session = { authenticated: boolean; user?: string; csrf?: string; setup?: boolean };
@@ -94,6 +95,7 @@ export function App() {
         <Settings user={session.user ?? ""} theme={theme} setTheme={setTheme} onClose={() => setPanel(null)}
           onLogout={async () => { await api("/api/logout", {}).catch(() => {}); setPanel(null); setSession({ authenticated: false }); }} />
       )}
+      <ConfirmHost />
     </div>
   );
 }

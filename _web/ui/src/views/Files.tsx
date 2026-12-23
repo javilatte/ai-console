@@ -10,6 +10,7 @@ import { Spinner } from "@/components/spell/spinner";
 import { Kbd } from "@/components/spell/kbd";
 import { GhostButton, Modal, Notice } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { ask } from "@/components/confirm";
 
 type Hit = { path: string; line: number; text: string };
 type Message = { tone: "ok" | "warn" | "bad" | "info"; text: string } | null;
@@ -90,7 +91,8 @@ export function Files({ openPath, onGit }: { openPath: string | null; onGit: (g:
   }, []);
 
   const open = useCallback(async (path: string) => {
-    if (dirtyRef.current && !confirm("Tienes cambios sin guardar. ¿Descartarlos?")) return;
+    if (dirtyRef.current && !(await ask({ title: "Cambios sin guardar", action: "Descartar", danger: true, cancel: "Seguir editando",
+      body: <p>Si abres otro archivo, se pierden los cambios de este.</p> }))) return;
     setMessage(null);
     setEditing(false);
     setSelected(path);
@@ -143,7 +145,8 @@ export function Files({ openPath, onGit }: { openPath: string | null; onGit: (g:
   }
 
   async function remove() {
-    if (!file || !confirm(`¿Borrar «${file.path}»? Se guarda una copia en la papelera de este ordenador y el borrado se sube con Git.`)) return;
+    if (!file || !(await ask({ title: "Borrar el archivo", action: "Borrar", danger: true,
+      body: <p>«{file.path}» se mueve a la papelera de este ordenador y el borrado se sube con Git.</p> }))) return;
     try {
       const r = await api<Saved>("/api/delete", { path: file.path });
       onGit(r.git);
@@ -221,7 +224,12 @@ export function Files({ openPath, onGit }: { openPath: string | null; onGit: (g:
           )}
           {editing && (
             <>
-              <GhostButton onClick={() => { if (!dirty || confirm("¿Descartar los cambios?")) { setEditing(false); setMessage(null); } }}>Cancelar</GhostButton>
+              <GhostButton onClick={async () => {
+                if (dirty && !(await ask({ title: "Descartar los cambios", action: "Descartar", danger: true, cancel: "Seguir editando",
+                  body: <p>Vuelves a la versión guardada y se pierde lo que has escrito.</p> }))) return;
+                setEditing(false);
+                setMessage(null);
+              }}>Cancelar</GhostButton>
               <RichButton size="sm" color="emerald" onClick={save} disabled={busy || !dirty}>
                 {busy ? <Spinner size="sm" /> : null}Guardar <Kbd keys={["mod", "s"].map((k) => (k === "mod" ? (navigator.platform.includes("Mac") ? "cmd" : "ctrl") : k))} className="hidden sm:inline-flex" />
               </RichButton>

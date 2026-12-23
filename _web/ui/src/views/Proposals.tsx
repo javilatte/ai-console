@@ -3,6 +3,7 @@ import { api, hace, type GitState, type ProposalSet, type Saved } from "@/api";
 import { Badge } from "@/components/spell/badge";
 import { RichButton } from "@/components/spell/rich-button";
 import { GhostButton, Notice } from "@/components/ui";
+import { ask } from "@/components/confirm";
 
 export function Proposals({ onOpenFile, onChanged, onGit }: { onOpenFile: (path: string) => void; onChanged: () => void; onGit: (g: GitState) => void }) {
   const [sets, setSets] = useState<ProposalSet[] | null>(null);
@@ -13,10 +14,16 @@ export function Proposals({ onOpenFile, onChanged, onGit }: { onOpenFile: (path:
   async function apply(set: ProposalSet) {
     const usable = set.files.filter((f) => !f.error);
     const refused = set.files.filter((f) => f.error);
-    const list = usable.filter((f) => f.status !== "igual").map((f) => (f.sensitive ? "⚠ " : "") + f.path).join("\n");
-    const warn = usable.some((f) => f.sensitive && f.status !== "igual") ? "\n\n⚠ = cambia reglas o instrucciones que seguirán los agentes. Léelo antes." : "";
-    const left = refused.length ? `\n\n${refused.length} archivo(s) no se pueden aplicar y se borrarán con la propuesta.` : "";
-    if (!confirm(`Se escribirán, se hará commit y se subirán:\n\n${list}${warn}${left}\n\n¿Aplicar?`)) return;
+    const changed = usable.filter((f) => f.status !== "igual");
+    const sensitive = changed.some((f) => f.sensitive);
+    if (!(await ask({ title: `Aplicar «${set.name}»`, action: "Aplicar y subir", body: <>
+      <p>Se escribirán estos archivos, se hará commit y se subirán:</p>
+      <ul className="font-mono text-xs text-foreground flex flex-col gap-1">
+        {changed.map((f) => <li key={f.path} className="break-all">{f.sensitive && <span className="text-amber-600 dark:text-amber-400">⚠ </span>}{f.path}</li>)}
+      </ul>
+      {sensitive && <Notice tone="warn">⚠ cambia reglas o instrucciones que seguirán los agentes. Léelo antes de aplicar.</Notice>}
+      {refused.length > 0 && <p>{refused.length} archivo(s) no se pueden aplicar y se borrarán con la propuesta.</p>}
+    </> }))) return;
     try {
       const r = await api<Saved & { applied: string[] }>("/api/proposals/apply", { name: set.name, digest: set.digest, skip: refused.length > 0 });
       onGit(r.git);
@@ -29,7 +36,8 @@ export function Proposals({ onOpenFile, onChanged, onGit }: { onOpenFile: (path:
   }
 
   async function discard(set: ProposalSet) {
-    if (!confirm(`¿Descartar «${set.name}»? Se borra la propuesta.`)) return;
+    if (!(await ask({ title: `Descartar «${set.name}»`, action: "Descartar", danger: true,
+      body: <p>Se borra la propuesta sin aplicar nada.</p> }))) return;
     try {
       await api("/api/proposals/discard", { name: set.name });
       onChanged();

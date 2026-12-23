@@ -6,6 +6,7 @@ import { RichButton } from "@/components/spell/rich-button";
 import { Spinner } from "@/components/spell/spinner";
 import { GhostButton, Modal, Notice } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { ask } from "@/components/confirm";
 
 type Profile = "propio" | "empresa";
 
@@ -209,19 +210,22 @@ export function Devices() {
                       </p>
                       <div className="flex flex-wrap gap-1.5 mt-4">
                         <GhostButton disabled={busy} onClick={async () => {
-                          if (!confirm(`¿Rotar el token de «${d.name}»? El token anterior y las sesiones abiertas dejan de valer al instante.`)) return;
+                          if (!(await ask({ title: `Rotar el token de ${d.name}`, action: "Rotar", danger: true,
+                            body: <p>El token actual y las sesiones abiertas dejan de valer al instante. El nuevo se enseña una sola vez y hay que teclearlo en el equipo.</p> }))) return;
                           const r = await act("/api/devices/rotate", { name: d.name });
                           if (r) setToken({ name: d.name, token: String(r.token) });
                         }}>Rotar token</GhostButton>
                         {!d.revoked && (
-                          <GhostButton disabled={busy} onClick={() => {
-                            if (confirm(`¿Revocar «${d.name}»? Dejará de sincronizar al instante y habrá que rotar el token para volver a usarlo.`))
+                          <GhostButton disabled={busy} onClick={async () => {
+                            if (await ask({ title: `Revocar ${d.name}`, action: "Revocar", danger: true,
+                              body: <p>Deja de sincronizar al instante. Para volver a usarlo habrá que rotar el token.</p> }))
                               act("/api/devices/revoke", { name: d.name }, () => setMessage({ tone: "ok", text: `«${d.name}» revocado. Ya no puede sincronizar.` }));
                           }}>Revocar</GhostButton>
                         )}
-                        <GhostButton disabled={busy} onClick={() => {
+                        <GhostButton disabled={busy} onClick={async () => {
                           const next = !d.disabled;
-                          if (next && !confirm(`¿Apagar «${d.name}»? Sus sesiones terminan ahora; podrás encenderlo cuando quieras.`)) return;
+                          if (next && !(await ask({ title: `Apagar ${d.name}`, action: "Apagar", danger: true,
+                            body: <p>Sus sesiones terminan ahora. Podrás encenderlo cuando quieras, con el mismo token.</p> }))) return;
                           act("/api/devices/disable", { name: d.name, disabled: next });
                         }}>{d.disabled ? "Encender" : "Apagar"}</GhostButton>
                       </div>
