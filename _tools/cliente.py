@@ -9,6 +9,7 @@
     python3 -I _tools/cliente.py propose --titulo "..." --motivo "..." ruta/destino.md [...]
     python3 -I _tools/cliente.py approve              equipo de empresa: aprobar candidatas una a una
     python3 -I _tools/cliente.py idea add --titulo "..." --texto "..." [--proyecto slug]
+                                                      (en empresa, sin proyecto: candidata para approve)
     python3 -I _tools/cliente.py skills [buscar texto] catálogo local, sin cargar ninguna skill
     python3 -I _tools/cliente.py skill get <id>       bajar una skill entera, solo cuando lo digas
 
@@ -33,10 +34,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-EDIT_SUFFIXES = {".md", ".toml", ".txt", ".json", ".yaml", ".yml"}
-EDIT_NAMES = {"ACTIVAS"}
+EDIT_SUFFIXES = {".md"}  # only Markdown travels, as on the server
 NEVER_DIRS = {"_local", "_propuestas", ".git", "skills"}  # skills travel as a catalogue, not as files
 MAX_FILE = 1_000_000
+# A pull that would delete more than this share of what is tracked (and more than a handful) stops
+# and asks for --borrar: an empty manifest from a misconfigured console must not empty the folder.
+MASS_DELETE_SHARE = 0.2
+MASS_DELETE_MIN = 5
 
 
 class Offline(Exception):
@@ -54,7 +58,7 @@ def sha(data):
 
 
 def empresa_path(rel):
-    parts = rel.split("/")
+    parts = rel.lower().split("/")  # on a Mac or Windows, Empresa and empresa are one folder
     return parts[:2] in (["proyectos", "empresa"], ["documentos", "entrada"]) or \
         (len(parts) >= 4 and parts[0] == "proyectos" and parts[2:4] == ["documentacion", "entrada"])
 
@@ -62,11 +66,36 @@ def empresa_path(rel):
 def syncable_local(rel):
     """What this client would even consider sending: knowledge files, never code or empresa."""
     parts = rel.split("/")
-    if any(p.startswith(".") for p in parts) or parts[0] in NEVER_DIRS:
+    if any(p.startswith(".") for p in parts) or parts[0].lower() in NEVER_DIRS:
         return False
     if empresa_path(rel):
         return False
-    return parts[-1] in EDIT_NAMES or Path(parts[-1]).suffix in EDIT_SUFFIXES
+    return Path(parts[-1]).suffix in EDIT_SUFFIXES
+
+
+def plain_rel(rel):
+    """True for a path the console may hand this client: relative, no '..', nothing hidden, Markdown."""
+    if not isinstance(rel, str) or not rel or "\0" in rel or "\\" in rel or rel.startswith("/") \
+            or re.match(r"^[A-Za-z]:", rel):
+        return False
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
+        return False
+    return Path(parts[-1]).suffix in EDIT_SUFFIXES
+
+
+def tty_confirm(question):
+    """The owner's answer, read from the terminal itself, never from stdin.
+
+    An agent running this script can pipe 'sí' into stdin; it cannot type at /dev/tty.
+    Without a terminal there is no approval, and nothing crosses."""
+    try:
+        with open("/dev/tty", "r+", encoding="utf-8") as tty:
+            tty.write(question)
+            tty.flush()
+            return tty.readline().strip().lower()
+    except OSError:
+        raise Refused(0, {"error": "aprobar necesita que respondas tú en un terminal; no ha cruzado nada"})
 
 
 class HttpTransport:
@@ -102,11 +131,12 @@ class HttpTransport:
 class Client:
     """One replica: the folder, its base state and its offline queue, all under _local/."""
 
-    def __init__(self, root, transport=None, ask=None, say=print):
+    def __init__(self, root, transport=None, ask=None, say=print, confirm=None):
         self.root = Path(root).resolve()
         self.local = self.root / "_local"
         self.transport = transport
         self.ask = ask or (lambda question: input(question).strip().lower())
+        self.confirm = confirm or tty_confirm  # what crosses from work: only the owner, at a terminal
         self.say = say
 
     # ----- state on disk (never synced) -----
@@ -209,8 +239,23 @@ class Client:
                 found[rel] = sha(path.read_bytes())
         return found, sorted(ignored)
 
+    def _target(self, rel):
+        """Where a path from the console lands here, or Refused: never outside the folder,
+        never through a link, never into _local or a hidden folder, whatever the console says."""
+        if not plain_rel(rel) or rel.split("/")[0].lower() == "_local":
+            raise Refused(0, {"error": f"la consola mandó una ruta no válida: {rel!r}"})
+        probe = self.root
+        for part in rel.split("/"):
+            probe = probe / part
+            if probe.is_symlink():
+                raise Refused(0, {"error": f"la ruta pasa por un enlace en este equipo: {rel}"})
+        target = (self.root / rel).resolve()
+        if self.root not in target.parents:
+            raise Refused(0, {"error": f"la ruta sale de la carpeta: {rel}"})
+        return target
+
     def _write_local(self, rel, content):
-        target = self.root / rel
+        target = self._target(rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
         tmp.write_text(content, encoding="utf-8")
@@ -235,19 +280,25 @@ class Client:
     def skill_get(self, skill_id):
         _, data = self.call("GET", "/api/sync/skill", query={"id": skill_id})
         for f in data["files"]:
-            if f["path"].startswith("skills/") and f["path"].endswith(".md"):
+            if f["path"].startswith("skills/"):
                 self._write_local(f["path"], f["content"])
         return [f["path"] for f in data["files"]]
 
     # ----- pull: remote wins only where local did not move -----
 
-    def pull(self, dry_run=False):
+    def pull(self, dry_run=False, allow_deletes=False):
         _, manifest = self.call("GET", "/api/sync/manifest")
         state = self.state
         base = dict(state["base"])
         local, _ = self.local_files()
-        remote = {f["path"]: f for f in manifest["files"]}
-        report = {"downloaded": [], "conflicts": [], "deleted": [], "unchanged": 0}
+        rejected = sorted(f["path"] for f in manifest["files"] if not plain_rel(f["path"]) or not syncable_local(f["path"]))
+        remote = {f["path"]: f for f in manifest["files"] if f["path"] not in rejected}
+        report = {"downloaded": [], "conflicts": [], "deleted": [], "unchanged": 0, "rejected": rejected}
+        gone = [rel for rel in set(base) - set(remote) if local.get(rel) == base.get(rel)]
+        if not allow_deletes and len(gone) > MASS_DELETE_MIN and len(gone) > MASS_DELETE_SHARE * len(base):
+            report["deletions_held"] = len(gone)
+            report["aviso"] = (f"La consola ya no tiene {len(gone)} de {len(base)} archivos. No se ha borrado "
+                               "nada: si es lo que querías, repite con --borrar.")
         for rel, entry in sorted(remote.items()):
             if local.get(rel) == entry["sha"]:
                 base[rel] = entry["sha"]
@@ -262,14 +313,17 @@ class Client:
                 report["conflicts"].append(rel)
                 if not dry_run:
                     _, got = self.call("GET", "/api/sync/file", query={"path": rel})
+                    self._target(rel)  # a valid path, checked before it names a folder
                     copy = self.root / "_propuestas" / f"conflicto-{rel.replace('/', '__')}" / rel
                     copy.parent.mkdir(parents=True, exist_ok=True)
                     copy.write_text(got["content"], encoding="utf-8")
         for rel in sorted(set(base) - set(remote)):
             if local.get(rel) == base.get(rel):
+                if "deletions_held" in report:
+                    continue
                 report["deleted"].append(rel)
                 if not dry_run:
-                    (self.root / rel).unlink(missing_ok=True)
+                    self._target(rel).unlink(missing_ok=True)
                     del base[rel]
             elif rel in local:
                 report["conflicts"].append(rel)
@@ -394,8 +448,8 @@ class Client:
             sent.append(item["kind"])
         return {"sent": sent, "kept": len(self.state["queue"])}
 
-    def sync(self, dry_run=False):
-        report = {"pull": self.pull(dry_run=dry_run)}
+    def sync(self, dry_run=False, allow_deletes=False):
+        report = {"pull": self.pull(dry_run=dry_run, allow_deletes=allow_deletes)}
         if not dry_run:
             report["queue"] = self.flush_queue()
         if self.config.get("profile") != "empresa":
@@ -433,9 +487,10 @@ class Client:
             paths = ", ".join(f["path"] for f in candidate["body"]["files"])
             self.say(f"Candidata: {candidate['title']} ({paths}) — {candidate['reason']}")
             for f in candidate["body"]["files"]:
-                self.say(f["content"][:600])
-            answer = self.ask("¿Es una lección genérica, sin detalle interno, y la apruebas para subirla "
-                              "como propuesta sin revisar? [sí/no] ")
+                self.say(f"--- {f['path']} (entero) ---")
+                self.say(f["content"])  # whole: what is approved is exactly what is seen
+            answer = self.confirm("¿Es genérica, sin ningún detalle interno, y la apruebas para subirla "
+                                  "como propuesta sin revisar? [sí/no] ")
             if answer in ("sí", "si", "s", "yes"):
                 try:
                     _, data = self.call("POST", "/api/sync/proposals", body=candidate["body"])
@@ -453,8 +508,20 @@ class Client:
 
     # ----- ideas -----
 
-    def idea_add(self, title, text, project=None, approved_generic=False):
-        if self.config.get("profile") == "empresa" and (project or not approved_generic):
+    def idea_add(self, title, text, project=None):
+        """Own device: the idea is saved on the console. Company device: with a project it stays
+        here; without one it becomes a candidate that crosses only through approve()."""
+        if self.config.get("profile") == "empresa" and not project:
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
+            rel = f"ideas/{time.strftime('%Y-%m-%d')}-{slug}.md"
+            content = "\n".join(["---", f"titulo: {title}", "estado: nueva", "ambito: comun",
+                                 f"origen: {self.config.get('device', '?')} (empresa)",
+                                 f"fecha: {time.strftime('%Y-%m-%d')}", "---", "", f"# {title}", "",
+                                 text.strip(), ""])
+            queued = self.propose(f"Idea: {title}", "idea genérica capturada en el equipo de empresa",
+                                  [(rel, content)])
+            return {**queued, "aviso": "queda como candidata en este equipo; solo cruza si la apruebas con approve"}
+        if self.config.get("profile") == "empresa":
             folder = self.local / "ideas-empresa"
             folder.mkdir(parents=True, exist_ok=True)
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "idea"
@@ -463,8 +530,7 @@ class Client:
             return {"local_only": str(path.relative_to(self.root)),
                     "aviso": "idea de empresa: se queda en este equipo y no sube"}
         body = {"idempotency_key": "idea-" + sha((title + text).encode())[:32],
-                "title": title, "text": text, "project": project or "",
-                "approved_generic": approved_generic}
+                "title": title, "text": text, "project": project or ""}
         try:
             _, data = self.call("POST", "/api/sync/ideas", body=body)
             return data
@@ -501,6 +567,9 @@ def main(argv=None):
         p = sub.add_parser(name)
         if name in ("pull", "push", "sync"):
             p.add_argument("--dry-run", action="store_true")
+        if name in ("pull", "sync"):
+            p.add_argument("--borrar", action="store_true",
+                           help="aceptar que la consola ha quitado muchos archivos y borrarlos aquí")
     propose = sub.add_parser("propose", help="proponer conocimiento para revisar en la consola")
     propose.add_argument("--titulo", required=True)
     propose.add_argument("--motivo", default="")
@@ -513,8 +582,6 @@ def main(argv=None):
     add.add_argument("--titulo", required=True)
     add.add_argument("--texto", required=True)
     add.add_argument("--proyecto")
-    add.add_argument("--aprobada-generica", action="store_true",
-                     help="solo empresa: idea genérica aprobada a mano en este equipo")
     skills = sub.add_parser("skills", help="catálogo local de skills (buscar sin cargar ninguna)")
     skills.add_argument("buscar", nargs="*")
     skill = sub.add_parser("skill", help="bajar una skill entera, solo cuando lo digas")
@@ -530,8 +597,10 @@ def main(argv=None):
                   f"Ahora: cliente.py pull")
         elif args.cmd == "status":
             _print_report(client.status())
-        elif args.cmd in ("pull", "push", "sync"):
-            _print_report(getattr(client, args.cmd)(dry_run=args.dry_run))
+        elif args.cmd == "push":
+            _print_report(client.push(dry_run=args.dry_run))
+        elif args.cmd in ("pull", "sync"):
+            _print_report(getattr(client, args.cmd)(dry_run=args.dry_run, allow_deletes=args.borrar))
         elif args.cmd == "approve":
             _print_report(client.approve())
         elif args.cmd == "propose":
@@ -543,7 +612,7 @@ def main(argv=None):
                 files = [(rel, (client.root / rel).read_text(encoding="utf-8")) for rel in args.files]
             _print_report(client.propose(args.titulo, args.motivo, files))
         elif args.cmd == "idea":
-            _print_report(client.idea_add(args.titulo, args.texto, args.proyecto, args.aprobada_generica))
+            _print_report(client.idea_add(args.titulo, args.texto, args.proyecto))
         elif args.cmd == "skills":
             needle = " ".join(args.buscar).lower()
             for entry in client.catalogue():

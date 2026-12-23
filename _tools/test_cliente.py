@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "_web"))
@@ -112,20 +113,40 @@ class ClientSync(unittest.TestCase):
         work.propose("Lección genérica", "aprobada a mano",
                      [("memoria/trabajo/leccion.md", "# Lección\n")])
         self.assertEqual(server.proposals_list(self.srv.cfg["sync"])["sets"], [])
-        answers = iter(["no"])
-        work.ask = lambda q: next(answers)
+        work.ask = lambda q: "sí"  # stdin says yes: it is not the owner at the terminal
+        work.confirm = lambda q: "no"
         self.assertEqual(work.approve()["kept"], 1)
-        work.ask = lambda q: "sí"
+        work.confirm = lambda q: "sí"
         sent = work.approve()
         self.assertEqual(len(sent["sent"]), 1)
         sets = server.proposals_list(self.srv.cfg["sync"])["sets"]
         self.assertEqual(sets[0]["origin"]["profile"], "empresa")
         self.assertFalse((self.here / "memoria/trabajo/leccion.md").exists())  # unreviewed, not knowledge
-        # company idea stays local; generic approved crosses
+        # company idea with a project stays local; a generic one is a candidate, crossing only by approve
         local = work.idea_add("Interna", "detalle", project="optimia")
         self.assertIn("local_only", local)
-        generic = work.idea_add("Genérica", "vale siempre", approved_generic=True)
-        self.assertIn("path", generic)
+        generic = work.idea_add("Genérica", "vale siempre")
+        self.assertTrue(generic["queued_local"])
+        self.assertFalse((self.here / "ideas").exists())
+        work.approve()
+        sets = server.proposals_list(self.srv.cfg["sync"])["sets"]
+        self.assertTrue(any(f["path"].startswith("ideas/") for s in sets for f in s["files"]))
+        self.assertFalse((self.here / "ideas").exists())  # unreviewed: not an idea yet
+
+    def test_approve_shows_the_whole_candidate_and_needs_a_terminal(self):
+        work = self.enrolled(self.work_dir, self.work_token)
+        long = "# Lección\n\n" + "genérico " * 100 + "\nDETALLE AL FINAL\n"
+        work.propose("Larga", "", [("memoria/trabajo/larga.md", long)])
+        shown = []
+        work.say = shown.append
+        work.confirm = lambda q: "no"
+        work.approve()
+        self.assertIn(long, shown)
+        work.confirm = cliente.tty_confirm
+        with mock.patch("builtins.open", side_effect=OSError(6, "No such device")):
+            with self.assertRaises(cliente.Refused):
+                work.approve()
+        self.assertEqual(server.proposals_list(self.srv.cfg["sync"])["sets"], [])
 
     def test_unknown_project_asks_before_uploading(self):
         answers = []
@@ -189,6 +210,56 @@ class ClientSync(unittest.TestCase):
         self.assertEqual(len(server.ideas_list()["ideas"]), 1)
         # retrying the flush sends nothing twice
         self.assertEqual(home.flush_queue()["sent"], [])
+
+    def test_paths_from_the_console_cannot_leave_the_folder(self):
+        class Hostile:
+            def __init__(self, paths):
+                self.paths = paths
+
+            def request(self, method, path, query=None, body=None):
+                if path == "/api/sync/manifest":
+                    return 200, {"files": [{"path": p, "sha": "x"} for p in self.paths], "skills": []}
+                if path == "/api/sync/skill":
+                    return 200, {"id": "x", "files": [{"path": "skills/../../fuera.md", "content": "x"}]}
+                return 200, {"path": query["path"], "content": "pwned\n", "sha": "y"}
+        bad = ["../fuera.md", "/etc/x.md", ".claude/settings.md", "_local/cliente.json", "a/../../b.md",
+               "proyectos/x/run.py", "proyectos/Empresa/x.md"]
+        client = cliente.Client(self.home_dir, transport=Hostile(bad + ["memoria/bien.md"]), say=lambda *a: None)
+        report = client.pull()
+        self.assertEqual(sorted(report["rejected"]), sorted(bad))
+        self.assertEqual(report["downloaded"], ["memoria/bien.md"])
+        self.assertFalse((Path(self.tmp.name) / "fuera.md").exists())
+        with self.assertRaises(cliente.Refused):
+            client.skill_get("x")
+        # a link inside the folder does not carry a download elsewhere
+        outside = Path(self.tmp.name) / "otro"
+        outside.mkdir()
+        (self.home_dir / "enlace").symlink_to(outside)
+        client.transport = Hostile(["enlace/x.md"])
+        with self.assertRaises(cliente.Refused):
+            client.pull()
+        self.assertFalse((outside / "x.md").exists())
+
+    def test_an_emptied_manifest_does_not_empty_the_folder(self):
+        home = self.enrolled(self.home_dir, self.home_token)
+        for i in range(8):
+            (self.here / f"memoria/n{i}.md").write_text(f"{i}\n")
+        git(self.here, "add", "-A")
+        git(self.here, "commit", "-qm", "docs(memoria): more")
+        home.pull()
+        tracked = len(home.state["base"])
+        real = home.transport
+
+        class Empty:
+            def request(self, method, path, query=None, body=None):
+                return 200, {"files": [], "skills": []}
+        home.transport = Empty()
+        report = home.pull()
+        self.assertEqual((report["deleted"], report["deletions_held"]), ([], tracked))
+        self.assertTrue((self.home_dir / "memoria/n0.md").exists())
+        report = home.pull(allow_deletes=True)
+        self.assertEqual(len(report["deleted"]), tracked)
+        home.transport = real
 
     def test_dry_run_writes_nothing(self):
         home = self.enrolled(self.home_dir, self.home_token)
