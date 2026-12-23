@@ -119,13 +119,18 @@ class Panel(unittest.TestCase):
         status, _ = self.sync("POST", "/api/sync/ideas", work, {
             "idempotency_key": "i0", "title": "Interna", "text": "x", "project": "interna"})
         self.assertEqual(status, 403)
+        # not even with the old approval flag: that route commits at once, so work goes by proposal
         status, _ = self.sync("POST", "/api/sync/ideas", work, {
-            "idempotency_key": "i0b", "title": "Genérica", "text": "x"})
-        self.assertEqual(status, 403)
-        status, generic = self.sync("POST", "/api/sync/ideas", work, {
             "idempotency_key": "i0c", "title": "Genérica aprobada", "text": "vale en cualquier sitio",
             "approved_generic": True})
-        self.assertEqual(status, 201, generic)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.state.registry.pending(), [])  # "interna" never became a question here
+        self.assertFalse((self.here / "ideas").exists())
+        status, crossed = self.sync("POST", "/api/sync/proposals", work, {
+            "idempotency_key": "i0d", "title": "Idea: Genérica", "files": [
+                {"path": "ideas/2026-12-23-generica.md", "content": "---\ntitulo: Genérica\n---\n\nvale\n"}]})
+        self.assertEqual(status, 201, crossed)
+        self.assertFalse((self.here / "ideas").exists())  # a proposal, unreviewed, not committed
         # unknown project asks before anything is stored
         status, ask = self.sync("POST", "/api/sync/ideas", home, {
             "idempotency_key": "i1", "title": "De un proyecto nuevo", "text": "x", "project": "inventado"})

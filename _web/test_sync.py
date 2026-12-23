@@ -46,8 +46,23 @@ class Scopes(unittest.TestCase):
                     "comandos/atajo.py", "flujos/x/hook.sh"):
             self.assertIsNone(sync.scope_of(rel), rel)
 
-    def test_suffixes_mirror_the_editor(self):
-        self.assertEqual(sync.EDIT_SUFFIXES, server.EDIT_SUFFIXES)
+    def test_only_markdown_travels(self):
+        # json, yaml, toml and txt configure code (package.json, docker-compose.yml, pyproject.toml).
+        self.assertEqual(sync.EDIT_SUFFIXES, {".md"})
+        self.assertLessEqual(sync.EDIT_SUFFIXES, server.EDIT_SUFFIXES)
+        for rel in ("proyectos/optimia/package.json", "proyectos/optimia/docker-compose.yml",
+                    "proyectos/optimia/pyproject.toml", "notas.txt", "skills/ecc/ACTIVAS"):
+            self.assertIsNone(sync.scope_of(rel), rel)
+
+    def test_folder_names_are_compared_without_case(self):
+        # On a Mac or Windows, Empresa and empresa are the same folder.
+        for rel in ("proyectos/Empresa/acme.md", "PROYECTOS/empresa/acme.md", "Documentos/Entrada/f.md",
+                    "proyectos/optimia/Documentacion/ENTRADA/acta.md"):
+            self.assertEqual(sync.scope_of(rel), "empresa", rel)
+        for rel in ("_LOCAL/x.md", "_Propuestas/x/AGENTS.md"):
+            self.assertIsNone(sync.scope_of(rel), rel)
+        self.assertEqual(sync.scope_of("Proyectos/Optimia/x.md", "empresa", ("optimia",)), "personal")
+        self.assertEqual(sync.scope_of("proyectos/Cliente/x.md", "propio", (), ("cliente",)), "empresa")
         self.assertEqual(sync.MAX_FILE, server.MAX_FILE)
 
     def test_company_device_reads_comun_and_personal_and_writes_nothing(self):
@@ -124,10 +139,9 @@ class FirstUploadGate(unittest.TestCase):
 
     def test_unknown_project_asks_before_any_upload_and_stays_pending(self):
         rel = "proyectos/cliente-nuevo/PROYECTO.md"
-        for device in (self.own, self.company):
-            got = sync.upload_decision(rel, device, self.registry)
-            self.assertEqual(got["action"], "ask")
-            self.assertEqual(got["project"], "cliente-nuevo")
+        got = sync.upload_decision(rel, self.own, self.registry)
+        self.assertEqual(got["action"], "ask")
+        self.assertEqual(got["project"], "cliente-nuevo")
         self.assertEqual(self.registry.pending(), ["cliente-nuevo"])
         # Retrying does not slip through while unanswered.
         self.assertEqual(sync.upload_decision(rel, self.own, self.registry)["action"], "ask")
@@ -140,9 +154,19 @@ class FirstUploadGate(unittest.TestCase):
         self.assertEqual(sync.upload_decision(rel, self.own, self.registry)["action"], "allow")
         self.assertEqual(sync.upload_decision(rel, self.company, self.registry)["action"], "deny")
 
+    def test_company_device_is_refused_before_the_registry_learns_a_name(self):
+        # A work project's name must not reach the personal console as a question.
+        got = sync.upload_decision("proyectos/cliente-acme/notas.md", self.company, self.registry)
+        self.assertEqual((got["action"], got["project"]), ("deny", None))
+        self.assertEqual(self.registry.pending(), [])
+
+    def test_capitalised_empresa_is_denied_not_a_crash(self):
+        got = sync.upload_decision("proyectos/Empresa/acme.md", self.own, self.registry)
+        self.assertEqual(got["action"], "deny")
+        self.assertEqual(self.registry.pending(), [])
+
     def test_answer_empresa_denies_everywhere(self):
         rel = "proyectos/cliente/PROYECTO.md"
-        sync.upload_decision(rel, self.company, self.registry)
         self.registry.decide("cliente", "empresa")
         for device in (self.own, self.company):
             self.assertEqual(sync.upload_decision(rel, device, self.registry)["action"], "deny")

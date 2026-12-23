@@ -1122,6 +1122,10 @@ def _validate_change(state, device, change):
         return rel, content, base, decision
     if decision["action"] != "allow":
         raise ApiError(403, "esa ruta no se puede subir desde este dispositivo", path=rel)
+    # The disk too: a link on this server must not carry the write to another file or scope.
+    on_disk = syncmod.classify_path(ROOT, rel, device["profile"], state.registry.personal(), state.registry.empresa())
+    if on_disk != decision["scope"]:
+        raise ApiError(403, "esa ruta no se puede subir desde este dispositivo", path=rel)
     dest = resolve(rel, must_exist=False)
     if _tool_config(rel) or is_third_party(dest) or rel_of(dest) in GENERATED:
         raise ApiError(403, "ese archivo es de solo lectura aquí", path=rel)
@@ -1189,14 +1193,34 @@ def _sync_changes(state, device, body):
                     "committed": outcome["committed"], "git": outcome["git"]}
 
 
+def _company_target(rel):
+    """What a company device may propose: comun knowledge, or one new idea at ideas/<name>.md."""
+    if not isinstance(rel, str):
+        return False
+    parts = rel.split("/")
+    if len(parts) == 2 and parts[0] == "ideas" and syncmod.scope_of(rel) is not None:
+        return True
+    return syncmod.scope_of(rel, "empresa") == "comun"
+
+
+def _mark_pending(state, slug, rel):
+    try:
+        state.registry.mark_pending(slug)
+    except ValueError:
+        raise ApiError(400, "ese nombre de proyecto no es válido", path=rel)
+
+
 def _sync_proposals(state, device, body):
-    """A proposal set into the review tray. From a company device: comun only, and only what
-    the owner approved locally; the server still treats it as unreviewed until he applies it."""
+    """A proposal set into the review tray. From a company device: comun or a new idea, only, and
+    only what the owner approved locally; the server still treats it as unreviewed until he applies it."""
     files = body.get("files")
     title = str(body.get("title") or "propuesta")[:80]
     reason = str(body.get("reason") or "")[:500]
     if not isinstance(files, list) or not files or len(files) > MAX_PROPOSAL_FILES:
         raise ApiError(400, f"files es una lista de 1 a {MAX_PROPOSAL_FILES} archivos")
+    label = _looks_secret(title) or _looks_secret(reason)
+    if label:
+        raise ApiError(422, f"posible secreto ({label}) en el título o el motivo; no se ha subido nada")
     checked = []
     for item in files:
         if not isinstance(item, dict) or not isinstance(item.get("content"), str):
@@ -1204,16 +1228,17 @@ def _sync_proposals(state, device, body):
         rel, content = item.get("path"), item["content"]
         if len(content.encode("utf-8")) > MAX_FILE:
             raise ApiError(413, "archivo demasiado grande", path=rel)
+        if device["profile"] == "empresa" and not _company_target(rel):
+            # Refused before the registry is read: a work project's name never becomes a question here.
+            raise ApiError(403, "desde la empresa solo se propone conocimiento común o una idea genérica aprobada", path=rel)
         scope = syncmod.scope_of(rel, device["profile"], state.registry.personal(), state.registry.empresa()) \
             if isinstance(rel, str) else None
-        slug = syncmod.project_slug(rel.split("/")) if isinstance(rel, str) else None
+        slug = syncmod.project_slug(rel.lower().split("/")) if isinstance(rel, str) else None
         if slug and state.registry.known(slug) in (None, "pending") and scope == "personal":
-            state.registry.mark_pending(slug)
+            _mark_pending(state, slug, rel)
             raise ApiError(409, "¿Este proyecto es personal o de empresa?", project=slug, path=rel)
         if scope not in syncmod.SYNCABLE or scope not in device["scopes"]:
             raise ApiError(403, "ese destino no se puede proponer desde este dispositivo", path=rel)
-        if device["profile"] == "empresa" and scope != "comun":
-            raise ApiError(403, "desde la empresa solo se propone conocimiento común aprobado", path=rel)
         dest = resolve(rel, must_exist=False)
         if _tool_config(rel) or is_third_party(dest) or rel_of(dest) in GENERATED:
             raise ApiError(403, "ese archivo es de solo lectura aquí", path=rel)
@@ -1243,7 +1268,10 @@ def _sync_proposals(state, device, body):
 
 def _sync_ideas(state, device, body):
     """Capture an idea. Company material stays local: from a company device only a generic
-    idea the owner explicitly approved crosses, and it lands unreviewed like a proposal."""
+    idea the owner explicitly approved crosses, and it crosses as a proposal (cliente.py approve),
+    never here: this route writes and commits at once, so a company device is refused outright."""
+    if device["profile"] != "propio":
+        raise ApiError(403, "desde la empresa una idea va como candidata: apruébala con cliente.py approve")
     title = " ".join(str(body.get("title") or "").split())[:120]
     text = str(body.get("text") or "").strip()
     project = str(body.get("project") or "").strip().lower() or None
@@ -1256,14 +1284,9 @@ def _sync_ideas(state, device, body):
         if known == "empresa":
             raise ApiError(403, "una idea de empresa se queda en el equipo de trabajo", project=project)
         if known in (None, "pending"):
-            state.registry.mark_pending(project)
+            _mark_pending(state, project, project)
             raise ApiError(409, "¿Este proyecto es personal o de empresa?", project=project)
     scope = "personal" if project else "comun"
-    if device["profile"] == "empresa":
-        if project:
-            raise ApiError(403, "desde la empresa solo cruza una idea genérica aprobada, sin proyecto")
-        if body.get("approved_generic") is not True:
-            raise ApiError(403, "desde la empresa nada sube sin aprobación explícita en el equipo")
     label = _looks_secret(text) or _looks_secret(title)
     if label:
         raise ApiError(422, f"posible secreto ({label}); no se ha guardado nada")

@@ -34,9 +34,10 @@ from pathlib import Path
 SCOPES = ("comun", "personal", "empresa")
 SYNCABLE = ("comun", "personal")
 PROFILES = ("propio", "empresa")  # mandatory at enrolment, bound to the token; no silent default
-# Mirrors server.EDIT_SUFFIXES / EDIT_NAMES: sync never carries code. A test keeps them equal.
-EDIT_SUFFIXES = {".md", ".toml", ".txt", ".json", ".yaml", ".yml"}
-EDIT_NAMES = {"ACTIVAS"}
+# Only Markdown travels: json, yaml, toml and txt are how code is configured, and the owner's
+# folder holds none of them. A subset of server.EDIT_SUFFIXES; a test keeps it so.
+EDIT_SUFFIXES = {".md"}
+EDIT_NAMES = set()
 MAX_FILE = 1_000_000  # mirrors server.MAX_FILE
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
@@ -67,6 +68,11 @@ def project_slug(parts):
     return parts[1] if len(parts) > 2 and parts[0] == "proyectos" else None
 
 
+def _lower(parts):
+    """Folder names compared without case: on a Mac or Windows, Empresa and empresa are one folder."""
+    return [p.lower() for p in parts]
+
+
 def scope_of(rel, device_profile=None, personal_projects=(), empresa_projects=()):
     """'comun', 'personal' or 'empresa' for a folder-relative path, or None if it must never sync.
 
@@ -81,15 +87,16 @@ def scope_of(rel, device_profile=None, personal_projects=(), empresa_projects=()
     parts = _parts(rel)
     if parts is None or any(p.startswith(".") for p in parts):
         return None  # .git, .claude, .mcp.json and every other hidden name
-    if parts[0] in NEVER:
-        return None
     if not _editable(parts):
+        return None
+    parts = _lower(parts)
+    if parts[0] in NEVER:
         return None
     if parts[:2] == ["proyectos", "empresa"] or parts[:2] == ["documentos", "entrada"]:
         return "empresa"
     if len(parts) >= 4 and parts[0] == "proyectos" and parts[2:4] == ["documentacion", "entrada"]:
         return "empresa"
-    if len(parts) == 1 and parts[0] in COMUN_FILES:
+    if len(parts) == 1 and parts[0] in {n.lower() for n in COMUN_FILES}:
         return "comun"
     if parts[0] in COMUN_DIRS:
         return "comun"
@@ -99,6 +106,8 @@ def scope_of(rel, device_profile=None, personal_projects=(), empresa_projects=()
         return "comun" if parts[-1].endswith(".md") else None
     slug = project_slug(parts)
     if slug is not None:
+        empresa_projects = {s.lower() for s in empresa_projects}
+        personal_projects = {s.lower() for s in personal_projects}
         if slug in empresa_projects:
             return "empresa"
         if slug in personal_projects:
@@ -266,13 +275,20 @@ def upload_decision(rel, device, registry):
     empresa, and record the answer with registry.decide(). The slug is left pending, so
     retries keep asking instead of slipping through. Known projects and non-project
     paths fall through to the plain permission rules.
+
+    A company device is refused before the registry is even looked at: it writes nothing,
+    and the name of a work project must not land on the personal console as a question.
     """
+    if device.get("profile") != "propio":
+        return {"action": "deny", "scope": None, "project": None}
     parts = _parts(rel)
-    slug = project_slug(parts) if parts else None
+    slug = project_slug(_lower(parts)) if parts else None
     scope = scope_of(rel, device.get("profile"), registry.personal(), registry.empresa())
-    safety_net = slug == "empresa" or (parts and "entrada" in parts[2:4])
-    if slug is not None and not safety_net and scope not in (None, "comun") and registry.known(slug) in (None, "pending"):
-        registry.mark_pending(slug)
+    if slug is not None and scope == "personal" and registry.known(slug) in (None, "pending"):
+        try:
+            registry.mark_pending(slug)
+        except ValueError:
+            return {"action": "deny", "scope": scope, "project": None}
         return {"action": "ask", "scope": scope, "project": slug}
     if scope in SYNCABLE and allowed(device, rel, write=True,
                                      personal_projects=registry.personal(),

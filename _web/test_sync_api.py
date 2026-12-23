@@ -187,6 +187,41 @@ class SyncApi(unittest.TestCase):
             status, _ = self.api("GET", "/api/sync/file", comun_only, q={"path": rel})
             self.assertEqual(status, 404, rel)
 
+    def test_company_device_never_names_a_work_project_here(self):
+        for route, body in (
+                ("/api/sync/changes", {"changes": [{"path": "proyectos/cliente-acme/notas.md", "base_sha": None, "content": "x\n"}]}),
+                ("/api/sync/ideas", {"title": "t", "text": "x", "project": "cliente-beta"}),
+                ("/api/sync/proposals", {"title": "t", "files": [{"path": "proyectos/cliente-gamma/x.md", "content": "x\n"}]})):
+            status, data = self.api("POST", route, self.work, body={"idempotency_key": route, **body})
+            self.assertEqual(status, 403, (route, data))
+        self.assertEqual(self.state.registry.pending(), [])
+
+    def test_company_idea_is_not_committed_even_when_flagged_approved(self):
+        status, _ = self.api("POST", "/api/sync/ideas", self.work, body={
+            "idempotency_key": "i", "title": "Precio Acme", "text": "Acme paga 40k.", "approved_generic": True})
+        self.assertEqual(status, 403)
+        self.assertNotIn("Precio Acme", git(self.remote, "log", "--all", "-p"))
+
+    def test_a_link_on_the_server_does_not_carry_a_write_to_another_file(self):
+        (self.here / "memoria/enlace.md").symlink_to(self.here / "AGENTS.md")
+        current = server.sha((self.here / "AGENTS.md").read_bytes())
+        status, data = self.api("POST", "/api/sync/changes", self.home, body={"idempotency_key": "l", "changes": [
+            {"path": "memoria/enlace.md", "base_sha": current, "content": "pisado\n"}]})
+        self.assertEqual(status, 403, data)
+        self.assertEqual((self.here / "AGENTS.md").read_text(), "# Reglas\n")
+
+    def test_capitalised_empresa_is_refused_not_a_crash(self):
+        status, data = self.api("POST", "/api/sync/changes", self.home, body={"idempotency_key": "c", "changes": [
+            {"path": "proyectos/Empresa/acme.md", "base_sha": None, "content": "x\n"}]})
+        self.assertEqual(status, 403, data)
+
+    def test_proposal_title_and_reason_are_scanned_for_secrets(self):
+        status, data = self.api("POST", "/api/sync/proposals", self.home, body={
+            "idempotency_key": "s", "title": "t", "reason": "ghp_" + "a" * 36,
+            "files": [{"path": "memoria/trabajo/r.md", "content": "ok\n"}]})
+        self.assertEqual(status, 422, data)
+        self.assertFalse((self.state.portal_dir / "propuestas.json").exists())
+
     def test_revoked_token_and_throttle(self):
         _, token = self.state.devices.create("temporal", "propio")
         status, _ = self.api("GET", "/api/sync/manifest", token)
