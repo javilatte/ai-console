@@ -33,7 +33,9 @@ from pathlib import Path
 
 SCOPES = ("comun", "personal", "empresa")
 SYNCABLE = ("comun", "personal")
-PROFILES = ("propio", "empresa")  # mandatory at enrolment, bound to the token; no silent default
+# Mandatory at enrolment, bound to the token; no silent default. "ideas" is an outside assistant
+# (one that runs on someone else's machines): it reads nothing and only proposes new ideas.
+PROFILES = ("propio", "empresa", "ideas")
 # Only Markdown travels: json, yaml, toml and txt are how code is configured, and the owner's
 # folder holds none of them. A subset of server.EDIT_SUFFIXES; a test keeps it so.
 EDIT_SUFFIXES = {".md"}
@@ -349,8 +351,11 @@ class Devices:
             raise ValueError("device name: lowercase letters, digits, - _ . (max 64)")
         if profile not in PROFILES:
             raise ValueError(f"profile is mandatory and must be one of {PROFILES}")
-        scopes = list(scopes) if scopes is not None else ["comun", "personal"]  # both profiles read both; only propio writes
-        if not scopes or any(s not in SYNCABLE for s in scopes):
+        if profile == "ideas":
+            scopes = []  # reads nothing: no manifest, no file, no skill
+        else:
+            scopes = list(scopes) if scopes is not None else ["comun", "personal"]  # both read both; only propio writes
+        if profile != "ideas" and (not scopes or any(s not in SYNCABLE for s in scopes)):
             raise ValueError(f"scopes must be a non-empty subset of {SYNCABLE}; empresa never syncs")
         now = int(time.time() if now is None else now)
         with self.lock:

@@ -829,7 +829,7 @@ def _device_action(state, body, action):
                 raise ApiError(400, "el perfil es obligatorio: propio o empresa, sin defecto")
             ttl = body.get("ttl_days")
             if ttl is None:
-                ttl = 90 if profile == "propio" else 30
+                ttl = 30 if profile == "empresa" else 90
             if not isinstance(ttl, int) or not 1 <= ttl <= 3650:
                 raise ApiError(400, "la caducidad va en días, de 1 a 3650")
             record, token = state.devices.create(name, profile, ttl_days=ttl)
@@ -1309,6 +1309,11 @@ def _sync_proposals(state, device, body):
         if label:
             raise ApiError(422, f"posible secreto ({label}); no se ha subido nada", path=rel)
         checked.append((rel, content, scope))
+    return _store_proposal(state, device, title, reason, checked)
+
+
+def _store_proposal(state, device, title, reason, checked):
+    """Write a checked set [(path, content, scope)] into the review tray, its origin kept apart."""
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "propuesta"
     name = f"{device['name']}-{slug}"
     base = ROOT / "_propuestas" / name
@@ -1333,7 +1338,7 @@ def _sync_ideas(state, device, body):
     """Capture an idea. Company material stays local: from a company device only a generic
     idea the owner explicitly approved crosses, and it crosses as a proposal (cliente.py approve),
     never here: this route writes and commits at once, so a company device is refused outright."""
-    if device["profile"] != "propio":
+    if device["profile"] == "empresa":
         raise ApiError(403, "desde la empresa una idea va como candidata: apruébala con cliente.py approve")
     title = " ".join(str(body.get("title") or "").split())[:120]
     text = str(body.get("text") or "").strip()
@@ -1347,6 +1352,8 @@ def _sync_ideas(state, device, body):
         if known == "empresa":
             raise ApiError(403, "una idea de empresa se queda en el equipo de trabajo", project=project)
         if known in (None, "pending"):
+            if device["profile"] != "propio":  # an outside assistant does not get to put questions here
+                raise ApiError(400, "ese proyecto no está registrado como personal; manda la idea sin proyecto", project=project)
             _mark_pending(state, project, project)
             raise ApiError(409, "¿Este proyecto es personal o de empresa?", project=project)
     scope = "personal" if project else "comun"
@@ -1355,6 +1362,14 @@ def _sync_ideas(state, device, body):
         raise ApiError(422, f"posible secreto ({label}); no se ha guardado nada")
     origin = f"{device['name']} ({device['profile']})"
     content = _idea_text(title, text, project, origin, scope)
+    if device["profile"] == "ideas":
+        # An outside assistant (Muse, say) runs on someone else's machines: its ideas wait in the
+        # review tray and enter the folder only when the owner applies them.
+        rel = f"ideas/{time.strftime('%Y-%m-%d')}-{_idea_slug(title)}.md"
+        status, data = _store_proposal(state, device, f"Idea: {title}", "idea de un asistente de fuera",
+                                       [(rel, content, scope)])
+        return status, {"path": rel, "estado": "propuesta", "ambito": scope, "proyecto": project or "",
+                        "proposal": data["name"], "commit": None}
 
     def change():
         base = ROOT / "ideas"
@@ -1390,6 +1405,8 @@ def sync_route(state, method, path, q, body, token, ip):
         return 200, {"session_id": session_id, "device": device["name"], "profile": device["profile"],
                      "scopes": granted, "expires_in": SYNC_SESSION_TTL}, device, {}
     _sync_session(state, device, session_id)
+    if device["profile"] == "ideas" and route not in (("POST", "/api/sync/ideas"), ("POST", "/api/sync/session/end")):
+        raise ApiError(403, "este dispositivo solo puede crear ideas")
     if route == ("POST", "/api/sync/projects/decide"):
         # The first-upload question, answered on an own device and recorded on the server.
         # A company device never decides: unknown there stays empresa/local by default.

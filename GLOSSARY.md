@@ -16,7 +16,7 @@ Los términos que usamos igual el dueño y el agente. En el código, el nombre d
 | skill de orquestación | Una skill que solo invoca el dueño, como un comando. Puede llamar a skills de disciplina, nunca a otra de orquestación. | |
 | skill de disciplina | Una skill que el agente puede usar solo cuando encaja con lo que se pide. | |
 | ámbito | A quién puede viajar un archivo al sincronizar: `comun` y `personal` (el equipo de empresa los lee, no los escribe) o `empresa` (nunca sale del equipo de trabajo). Lo decide el proyecto y el dispositivo, con la ruta como red de seguridad. | `scope_of` (`_web/sync.py`) |
-| dispositivo | Un equipo dado de alta para sincronizar, con perfil obligatorio propio o empresa ligado a su token revocable. | `Devices` (`_web/sync.py`) |
+| dispositivo | Un equipo dado de alta para sincronizar, con perfil obligatorio ligado a su token revocable: propio, empresa o ideas (un asistente de fuera, como Muse, que no lee nada y solo propone ideas). | `Devices` (`_web/sync.py`) |
 | catálogo de skills | Una línea por skill (nombre, qué hace, cuándo conviene) para que la IA sepa qué hay y pueda recomendarla sin cargarla; la skill entera solo se baja cuando el dueño lo dice. | `skill_catalog` (`_web/sync.py`) |
 | idea | Algo que el dueño pasa en conversación («añade esto a ideas») y puede acabar en el plan de un proyecto, solo como propuesta revisable. | `ideas/` |
 | cliente | El script sin dependencias que sincroniza la carpeta de un equipo con la consola por HTTPS. Ningún cliente hace Git. | `_tools/cliente.py` |

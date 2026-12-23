@@ -106,6 +106,20 @@ class Panel(unittest.TestCase):
         self.assertIn("class Client", data["content"])
         self.assertEqual(data["sha256"], server.sha(data["content"].encode("utf-8")))
 
+    def test_an_outside_assistants_idea_enters_only_when_applied(self):
+        status, made = self.web("POST", "/api/devices/create", {"name": "muse", "profile": "ideas"})
+        self.assertEqual((status, made["device"]["scopes"]), (201, []))
+        status, idea = self.sync("POST", "/api/sync/ideas", made["token"], {
+            "idempotency_key": "m1", "title": "Resumen semanal", "text": "Un correo cada lunes."})
+        self.assertEqual(status, 201, idea)
+        self.assertEqual(self.web("GET", "/api/ideas")[1]["ideas"], [])
+        sets = server.proposals_list(self.state)["sets"]
+        self.assertEqual(sets[0]["origin"]["profile"], "ideas")
+        status, applied = self.web("POST", "/api/proposals/apply", {"name": sets[0]["name"], "digest": sets[0]["digest"]})
+        self.assertEqual(status, 200, applied)
+        ideas = self.web("GET", "/api/ideas")[1]["ideas"]
+        self.assertEqual((ideas[0]["title"], ideas[0]["origen"]), ("Resumen semanal", "muse (ideas)"))
+
     def test_project_registry_is_editable_from_the_panel(self):
         status, data = self.web("POST", "/api/projects/decide", {"slug": "nuevo", "scope": "empresa"})
         self.assertEqual((status, data["projects"]["empresa"]), (200, ["interna", "nuevo"]))

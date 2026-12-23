@@ -292,6 +292,40 @@ class SyncApi(unittest.TestCase):
             "files": [{"path": "flujos/tarea/CONTEXT.md", "content": "mío\n"}]})
         self.assertEqual(status, 201, data)  # changing it is a proposal; applied, the owner's copy wins
 
+    def test_an_ideas_only_device_reads_nothing_and_its_ideas_wait_for_review(self):
+        _, muse = self.state.devices.create("muse", "ideas", scopes=["comun", "personal"])
+        self.assertEqual(self.state.devices.get("muse")["scopes"], [])
+        for method, path, q, body in (("GET", "/api/sync/manifest", None, None),
+                                      ("GET", "/api/sync/file", {"path": "AGENTS.md"}, None),
+                                      ("POST", "/api/sync/files", None, {"paths": ["AGENTS.md"]}),
+                                      ("GET", "/api/sync/skill", {"id": "diseno"}, None),
+                                      ("POST", "/api/sync/changes", None, {"idempotency_key": "c", "changes": [
+                                          {"path": "memoria/x.md", "base_sha": None, "content": "x\n"}]}),
+                                      ("POST", "/api/sync/proposals", None, {"idempotency_key": "p", "title": "t", "files": [
+                                          {"path": "memoria/x.md", "content": "x\n"}]}),
+                                      ("POST", "/api/sync/projects/decide", None, {"slug": "otro", "scope": "personal"})):
+            status, data = self.api(method, path, muse, q=q, body=body)
+            self.assertEqual(status, 403, (path, data))
+        status, data = self.api("POST", "/api/sync/ideas", muse, body={
+            "idempotency_key": "i1", "title": "Mapa de deuda", "text": "Enseñarlo al abrir."})
+        self.assertEqual(status, 201, data)
+        self.assertFalse((self.here / "ideas").exists())  # nothing enters the folder unreviewed
+        landed = self.here / "_propuestas" / data["proposal"] / data["path"]
+        self.assertIn("origen: muse (ideas)", landed.read_text())
+        meta = json.loads((self.state.portal_dir / "propuestas.json").read_text())
+        self.assertEqual((meta[-1]["device"], meta[-1]["profile"]), ("muse", "ideas"))
+        # a registered personal project is fine; an unknown one is refused, never a question here
+        status, _ = self.api("POST", "/api/sync/ideas", muse, body={
+            "idempotency_key": "i2", "title": "De optimia", "text": "x", "project": "optimia"})
+        self.assertEqual(status, 201)
+        status, _ = self.api("POST", "/api/sync/ideas", muse, body={
+            "idempotency_key": "i3", "title": "De otro", "text": "x", "project": "cliente-x"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.state.registry.pending(), [])
+        status, _ = self.api("POST", "/api/sync/ideas", muse, body={
+            "idempotency_key": "i4", "title": "Clave", "text": "ghp_" + "a" * 36})
+        self.assertEqual(status, 422)
+
     def test_revoked_token_and_throttle(self):
         _, token = self.state.devices.create("temporal", "propio")
         status, _ = self.api("GET", "/api/sync/manifest", token)

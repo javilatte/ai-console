@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Building2, Check, Copy, Download, Laptop, MonitorSmartphone, TriangleAlert } from "lucide-react";
+import { Building2, Check, Copy, Download, Laptop, Lightbulb, MonitorSmartphone, TriangleAlert } from "lucide-react";
 import { api, hace, type Activity, type Device, type DevicesPanel } from "@/api";
 import { Badge } from "@/components/spell/badge";
 import { RichButton } from "@/components/spell/rich-button";
@@ -8,7 +8,13 @@ import { GhostButton, Modal, Notice } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { ask } from "@/components/confirm";
 
-type Profile = "propio" | "empresa";
+type Profile = "propio" | "empresa" | "ideas";
+
+const PROFILE = {
+  propio: { label: "Propio", badge: "blue", icon: Laptop, can: "Lee y escribe común y personal." },
+  empresa: { label: "Empresa", badge: "amber", icon: Building2, can: "Lee común y personal; no escribe nada en la consola." },
+  ideas: { label: "Solo ideas", badge: "purple", icon: Lightbulb, can: "No lee nada. Sus ideas esperan en Propuestas hasta que las apliques." },
+} as const;
 
 function estado(d: Device): { label: string; variant: "green" | "amber" | "red" | "secondary" } {
   if (d.revoked) return { label: "Revocado", variant: "red" };
@@ -162,6 +168,7 @@ export function Devices() {
               <div className="flex flex-col sm:flex-row gap-3 mb-4">
                 {profileCard("propio", <Laptop size={16} />, "Es mío", "Lee y escribe conocimiento común y personal. Para casa y tu portátil.")}
                 {profileCard("empresa", <Building2 size={16} />, "Es de la empresa", "Solo lee. Nada de la empresa sube; solo una lección genérica aprobada por ti, como propuesta.")}
+                {profileCard("ideas", <Lightbulb size={16} />, "Un asistente de fuera", "Como Muse. No lee nada; solo propone ideas, que revisas antes de que entren.")}
               </div>
               <div className="flex gap-2">
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre del equipo (p. ej. portatil, oficina)"
@@ -169,12 +176,11 @@ export function Devices() {
                 <RichButton onClick={create} disabled={busy}>{busy && <Spinner size="sm" />}Dar de alta</RichButton>
               </div>
               <div className="mt-4 pt-4 border-t border-border/60 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  En el equipo nuevo, guarda el cliente en la carpeta de conocimiento y, desde ella, ejecuta
-                  {" "}<code className="font-mono text-foreground/80 break-all">python3 -I cliente.py enroll --url {location.origin}</code>.
-                  Sin Git: solo HTTPS.
-                </p>
-                <GhostButton onClick={downloadClient}><Download size={15} /> Descargar el cliente</GhostButton>
+                <div className="min-w-0 text-xs leading-relaxed text-muted-foreground">
+                  <p>En el equipo nuevo, guarda el cliente en la carpeta de conocimiento y, desde ella, ejecuta (sin Git, solo HTTPS):</p>
+                  <code className="block mt-1.5 rounded-md bg-muted/60 px-2.5 py-1.5 font-mono text-foreground/80 break-all">python3 -I cliente.py enroll --url {location.origin}</code>
+                </div>
+                <GhostButton className="shrink-0 self-start sm:self-center" onClick={downloadClient}><Download size={15} /> Descargar el cliente</GhostButton>
               </div>
             </section>
 
@@ -194,9 +200,9 @@ export function Devices() {
                   return (
                     <article key={d.id} className="rounded-2xl border border-border bg-card p-5">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                        {d.profile === "propio" ? <Laptop size={18} className="text-muted-foreground" /> : <Building2 size={18} className="text-muted-foreground" />}
+                        {(() => { const Icon = PROFILE[d.profile].icon; return <Icon size={18} className="text-muted-foreground" />; })()}
                         <h3 className="text-lg leading-none">{d.name}</h3>
-                        <Badge variant={d.profile === "propio" ? "blue" : "amber"}>{d.profile === "propio" ? "Propio" : "Empresa"}</Badge>
+                        <Badge variant={PROFILE[d.profile].badge}>{PROFILE[d.profile].label}</Badge>
                         <Badge variant={s.variant}>{s.label}</Badge>
                         {live.length > 0 && <Badge variant="green">Sincronizando ahora</Badge>}
                         <span className="ml-auto text-xs text-muted-foreground">
@@ -205,7 +211,7 @@ export function Devices() {
                         </span>
                       </div>
                       <p className="text-xs text-muted-foreground mt-2">
-                        {d.profile === "propio" ? "Lee y escribe común y personal." : "Lee común y personal; no escribe nada en la consola."}
+                        {PROFILE[d.profile].can}
                         {live.length > 0 && ` Sesión abierta ${hace(live[0].created)}${live[0].client ? ` (${live[0].client})` : ""}.`}
                       </p>
                       <div className="flex flex-wrap gap-1.5 mt-4">

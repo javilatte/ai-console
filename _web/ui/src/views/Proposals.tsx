@@ -70,7 +70,8 @@ export function Proposals({ onOpenFile, onChanged, onGit }: { onOpenFile: (path:
               </div>
               <p className="text-xs text-muted-foreground mb-4">
                 {set.origin
-                  ? <>Desde <strong className="text-foreground">{set.origin.device}</strong> ({set.origin.profile === "empresa" ? "empresa: aprobada a mano allí, sin revisar aquí" : "propio"})
+                  ? <>Desde <strong className="text-foreground">{set.origin.device}</strong> ({set.origin.profile === "empresa" ? "empresa: aprobada a mano allí, sin revisar aquí"
+                    : set.origin.profile === "ideas" ? "asistente de fuera: solo ideas, sin revisar aquí" : "propio"})
                     {set.origin.projects?.length ? <> · proyecto {set.origin.projects.join(", ")}</> : null}
                     {set.origin.scopes?.length ? <> · ámbito {set.origin.scopes.join(", ")}</> : null}
                     {" · "}{hace(set.origin.t)}{set.origin.reason ? <> · {set.origin.reason}</> : null}</>

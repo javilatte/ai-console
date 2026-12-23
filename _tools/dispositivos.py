@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gestiona los dispositivos que sincronizan con esta consola. Solo en este ordenador.
 
-    python3 -I _tools/dispositivos.py add <nombre> --perfil <propio|empresa> [--dias N]
+    python3 -I _tools/dispositivos.py add <nombre> --perfil <propio|empresa|ideas> [--dias N]
     python3 -I _tools/dispositivos.py list
     python3 -I _tools/dispositivos.py rotate <nombre>     token nuevo; el viejo muere
     python3 -I _tools/dispositivos.py revoke <nombre>     mata el token al momento
@@ -87,7 +87,7 @@ def main(argv):
         if cmd == "add":
             if "--perfil" not in argv or argv.index("--perfil") + 1 >= len(argv) \
                     or argv[argv.index("--perfil") + 1] not in sync.PROFILES:
-                print("falta el perfil, que es obligatorio: add <nombre> --perfil <propio|empresa> [--dias N]")
+                print("falta el perfil, que es obligatorio: add <nombre> --perfil <propio|empresa|ideas> [--dias N]")
                 print("  propio: lee y escribe comun+personal.")
                 print("  empresa: lee comun+personal, no escribe nada en la consola.")
                 return 2
