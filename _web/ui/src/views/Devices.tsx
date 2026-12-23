@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Building2, Check, Copy, Laptop, MonitorSmartphone, TriangleAlert } from "lucide-react";
+import { Building2, Check, Copy, Download, Laptop, MonitorSmartphone, TriangleAlert } from "lucide-react";
 import { api, hace, type Activity, type Device, type DevicesPanel } from "@/api";
 import { Badge } from "@/components/spell/badge";
 import { RichButton } from "@/components/spell/rich-button";
@@ -118,6 +118,20 @@ export function Devices() {
     }
   }
 
+  const downloadClient = async () => {
+    try {
+      const c = await api<{ name: string; content: string; sha256: string }>("/api/devices/client");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([c.content], { type: "text/x-python" }));
+      link.download = c.name;
+      link.click();
+      URL.revokeObjectURL(link.href);
+      setMessage({ tone: "ok", text: `Descargado ${c.name}. Su huella empieza por ${c.sha256.slice(0, 12)}: compruébala en el equipo con sha256sum.` });
+    } catch (e) {
+      setMessage({ tone: "bad", text: (e as Error).message });
+    }
+  };
+
   const profileCard = (value: Profile, icon: React.ReactNode, title: string, text: string) => (
     <button type="button" aria-pressed={profile === value} onClick={() => setProfile(value)}
       className={cn("flex-1 text-left rounded-xl border p-3.5 transition-colors",
@@ -152,6 +166,14 @@ export function Devices() {
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre del equipo (p. ej. portatil, oficina)"
                   className="flex-1 min-w-0 h-10 rounded-lg border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring" />
                 <RichButton onClick={create} disabled={busy}>{busy && <Spinner size="sm" />}Dar de alta</RichButton>
+              </div>
+              <div className="mt-4 pt-4 border-t border-border/60 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  En el equipo nuevo, guarda el cliente en la carpeta de conocimiento y, desde ella, ejecuta
+                  {" "}<code className="font-mono text-foreground/80 break-all">python3 -I cliente.py enroll --url {location.origin}</code>.
+                  Sin Git: solo HTTPS.
+                </p>
+                <GhostButton onClick={downloadClient}><Download size={15} /> Descargar el cliente</GhostButton>
               </div>
             </section>
 

@@ -71,6 +71,7 @@ class SyncApi(unittest.TestCase):
         git(self.here, "config", "user.name", "t")
         self.saved_root, self.saved_env = server.ROOT, server.GIT_ENV
         server.ROOT = self.here
+        self.saved_layer, server.KNOWLEDGE_LAYER = server.KNOWLEDGE_LAYER, self.here  # no product layer unless a test adds one
         server.GIT_ENV = {**server.GIT_ENV, "GIT_ALLOW_PROTOCOL": "file"}
         self.state = server.SyncState(base / "portal")
         self.state.registry.decide("optimia", "personal")
@@ -79,6 +80,7 @@ class SyncApi(unittest.TestCase):
 
     def tearDown(self):
         server.ROOT, server.GIT_ENV = self.saved_root, self.saved_env
+        server.KNOWLEDGE_LAYER = self.saved_layer
         self.tmp.cleanup()
 
     def api(self, method, path, token, q=None, body=None, ip="127.0.0.1"):
@@ -259,6 +261,36 @@ class SyncApi(unittest.TestCase):
         self.assertEqual(([f["path"] for f in data["files"]], data["more"]), (["AGENTS.md"], ["memoria/trabajo/commits.md"]))
         status, _ = self.api("POST", "/api/sync/files", self.home, body={"paths": ["a.md"] * 201})
         self.assertEqual(status, 400)
+
+    def product(self):
+        """A product folder apart from the owner's, as in ADR 0001."""
+        product = Path(self.tmp.name) / "product"
+        for rel, text in {"flujos/tarea/CONTEXT.md": "# Tarea\n", "AGENTS.md": "# Del producto\n",
+                          "comandos/atajo.md": "# Atajo\n", "comandos/atajo.py": "print()\n",
+                          "proyectos/_plantilla/PROYECTO.md": "# Plantilla\n",
+                          "skills/otra/SKILL.md": "---\nname: otra\ndescription: x\n---\n"}.items():
+            (product / rel).parent.mkdir(parents=True, exist_ok=True)
+            (product / rel).write_text(text)
+        server.KNOWLEDGE_LAYER = product
+        return product
+
+    def test_product_knowledge_is_served_read_only_and_the_owner_wins(self):
+        self.product()
+        files = {f["path"]: f for f in self.manifest(self.work)["files"]}
+        self.assertEqual(files["flujos/tarea/CONTEXT.md"].get("layer"), "producto")
+        self.assertEqual(files["comandos/atajo.md"].get("layer"), "producto")
+        self.assertNotIn("layer", files["AGENTS.md"])  # the owner's own file wins
+        for rel in ("comandos/atajo.py", "proyectos/_plantilla/PROYECTO.md", "skills/otra/SKILL.md"):
+            self.assertNotIn(rel, files)
+        _, got = self.api("POST", "/api/sync/files", self.work, body={"paths": ["flujos/tarea/CONTEXT.md", "AGENTS.md"]})
+        self.assertEqual([f["content"] for f in got["files"]], ["# Tarea\n", "# Reglas\n"])
+        status, data = self.api("POST", "/api/sync/changes", self.home, body={"idempotency_key": "pr", "changes": [
+            {"path": "flujos/tarea/CONTEXT.md", "base_sha": files["flujos/tarea/CONTEXT.md"]["sha"], "content": "mío\n"}]})
+        self.assertEqual(status, 403, data)
+        self.assertFalse((self.here / "flujos").exists())
+        status, data = self.api("POST", "/api/sync/proposals", self.home, body={"idempotency_key": "pp", "title": "Mi flujo",
+            "files": [{"path": "flujos/tarea/CONTEXT.md", "content": "mío\n"}]})
+        self.assertEqual(status, 201, data)  # changing it is a proposal; applied, the owner's copy wins
 
     def test_revoked_token_and_throttle(self):
         _, token = self.state.devices.create("temporal", "propio")

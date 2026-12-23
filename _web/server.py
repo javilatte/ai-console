@@ -45,6 +45,7 @@ import webauthn  # noqa: E402
 
 PRODUCT = layers.PRODUCT  # this repo: flows, agents, skills, assistants, tools
 ROOT = layers.home()  # the owner's folder (the same folder unless AICONSOLE_HOME says otherwise)
+KNOWLEDGE_LAYER = PRODUCT  # where a device gets flows, agents and commands the owner's folder lacks
 STATIC = Path(__file__).resolve().parent / "static"
 
 COOKIE = "optimia_session"
@@ -881,6 +882,9 @@ def editor_route(method, path, q, body, state=None):
         return 200, proposals_list(state)
     if route == ("GET", "/api/devices"):
         return 200, devices_panel(state)
+    if route == ("GET", "/api/devices/client"):
+        data = (PRODUCT / "_tools" / "cliente.py").read_bytes()
+        return 200, {"name": "cliente.py", "content": data.decode("utf-8"), "sha256": sha(data)}
     if route == ("GET", "/api/devices/diff"):
         return 200, git_diff(q.get("path", ""), q.get("commit"))
     if route == ("GET", "/api/ideas"):
@@ -1050,12 +1054,28 @@ def _sync_session(state, device, session_id):
     return session
 
 
-def _manifest_entry(rel):
-    p = ROOT / rel
+def _manifest_entry(rel, base=None):
+    p = (base or ROOT) / rel
     data = p.read_bytes()
-    return {"path": rel, "sha": sha(data), "size": len(data),
-            "mtime": int(p.stat().st_mtime),
-            "scope": syncmod.scope_of(rel)}
+    entry = {"path": rel, "sha": sha(data), "size": len(data),
+             "mtime": int(p.stat().st_mtime),
+             "scope": syncmod.scope_of(rel)}
+    if base is not None and base != ROOT:
+        entry["layer"] = "producto"  # read-only on the device: a change to it is proposed, not pushed
+    return entry
+
+
+def _product_file(rel):
+    """The product's own copy of a comun knowledge file the owner's folder does not have, or None.
+
+    With the product and the owner's folder kept apart (ADR 0001), flows, agents and commands live
+    in the product. A device gets them like layers.find does: the owner's file wins, then the product's."""
+    if KNOWLEDGE_LAYER == ROOT or not isinstance(rel, str) or os.path.lexists(ROOT / rel):
+        return None
+    if syncmod.classify_path(KNOWLEDGE_LAYER, rel) != "comun" or rel.split("/")[0] == "skills":
+        return None
+    p = KNOWLEDGE_LAYER / rel
+    return p if p.is_file() else None
 
 
 def _skills_catalog():
@@ -1068,11 +1088,24 @@ def _skills_catalog():
 
 def _sync_manifest(state, device):
     paths = syncmod.manifest_paths(ROOT, device, state.registry)
-    return {"files": [_manifest_entry(rel) for rel in paths],
+    files = [_manifest_entry(rel) for rel in paths]
+    if KNOWLEDGE_LAYER != ROOT and "comun" in device["scopes"]:
+        files += [_manifest_entry(rel, KNOWLEDGE_LAYER) for rel in syncmod.manifest_paths(KNOWLEDGE_LAYER, device, state.registry)
+                  if _product_file(rel)]
+    return {"files": sorted(files, key=lambda f: f["path"]),
             "skills": _skills_catalog() if "comun" in device["scopes"] else []}
 
 
 def _sync_file(state, device, rel):
+    product = _product_file(rel)
+    if product is not None and "comun" in device["scopes"]:
+        data = product.read_bytes()
+        if len(data) > MAX_FILE:
+            raise ApiError(413, "file too large")
+        try:
+            return {"path": rel, "content": data.decode("utf-8"), "sha": sha(data), "scope": "comun", "layer": "producto"}
+        except UnicodeDecodeError:
+            raise ApiError(415, "not a text file")
     scope = syncmod.classify_path(ROOT, rel, device["profile"],
                                   state.registry.personal(), state.registry.empresa())
     if scope not in syncmod.SYNCABLE:
@@ -1145,6 +1178,8 @@ def _validate_change(state, device, change):
         raise ApiError(400, "content es texto, o null para borrar")
     if content is not None and len(content.encode("utf-8")) > MAX_FILE:
         raise ApiError(413, "archivo demasiado grande")
+    if _product_file(rel) is not None:
+        raise ApiError(403, "ese archivo es del producto: propón el cambio y, al aplicarlo, quedará tu versión", path=rel)
     decision = syncmod.upload_decision(rel, device, state.registry) if isinstance(rel, str) else {"action": "deny"}
     if decision["action"] == "ask":
         return rel, content, base, decision

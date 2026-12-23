@@ -51,6 +51,7 @@ class ClientSync(unittest.TestCase):
         git(self.here, "config", "user.name", "t")
         self.saved_root, self.saved_env = server.ROOT, server.GIT_ENV
         server.ROOT = self.here
+        self.saved_layer, server.KNOWLEDGE_LAYER = server.KNOWLEDGE_LAYER, self.here  # no product layer unless a test adds one
         server.GIT_ENV = {**server.GIT_ENV, "GIT_ALLOW_PROTOCOL": "file"}
         self.portal = base / "portal"
         devices = sync.Devices(self.portal)
@@ -70,6 +71,7 @@ class ClientSync(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
         server.ROOT, server.GIT_ENV = self.saved_root, self.saved_env
+        server.KNOWLEDGE_LAYER = self.saved_layer
         self.tmp.cleanup()
 
     def enrolled(self, folder, token, ask=None):
@@ -292,6 +294,22 @@ class ClientSync(unittest.TestCase):
         state.sessions.clear()
         with self.assertRaises(cliente.Refused):
             home.pull()
+
+    def test_product_files_arrive_and_a_local_edit_stays_a_proposal(self):
+        product = Path(self.tmp.name) / "product"
+        (product / "flujos/tarea").mkdir(parents=True)
+        (product / "flujos/tarea/CONTEXT.md").write_text("# Tarea\n")
+        server.KNOWLEDGE_LAYER = product
+        home = self.enrolled(self.home_dir, self.home_token)
+        home.pull()
+        self.assertEqual((self.home_dir / "flujos/tarea/CONTEXT.md").read_text(), "# Tarea\n")
+        (self.home_dir / "flujos/tarea/CONTEXT.md").write_text("# Tarea mía\n")
+        report = home.push()
+        self.assertEqual(report["results"], [])
+        self.assertIn("flujos/tarea/CONTEXT.md", report["ignored"])
+        self.assertFalse((self.here / "flujos").exists())
+        home.propose("Mi flujo", "", [("flujos/tarea/CONTEXT.md", "# Tarea mía\n")])
+        self.assertEqual(len(server.proposals_list(self.srv.cfg["sync"])["sets"]), 1)
 
     def test_dry_run_writes_nothing(self):
         home = self.enrolled(self.home_dir, self.home_token)

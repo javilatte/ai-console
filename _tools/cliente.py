@@ -166,8 +166,10 @@ class Client:
 
     @property
     def state(self):
-        return self._read_json("cliente-estado.json",
-                               {"base": {}, "queue": [], "candidates": [], "conflicts": []})
+        state = self._read_json("cliente-estado.json",
+                                {"base": {}, "queue": [], "candidates": [], "conflicts": []})
+        state.setdefault("readonly", [])  # the product's files: read here, changed by proposal only
+        return state
 
     def _save_state(self, state):
         self._write_json("cliente-estado.json", state)
@@ -359,6 +361,8 @@ class Client:
                 base.pop(rel, None)
         if not dry_run:
             state["base"] = base
+            state["readonly"] = sorted(f["path"] for f in manifest["files"]
+                                       if f.get("layer") == "producto" and f["path"] in remote)
             state["conflicts"] = sorted(set(report["conflicts"]))
             self._save_state(state)
             report["skills"] = self._save_catalogue(manifest.get("skills", []))
@@ -384,9 +388,13 @@ class Client:
     def _pending_changes(self, state):
         local, ignored = self.local_files()
         base = state["base"]
+        readonly = set(state.get("readonly", []))
         changes = []
         for rel in sorted(set(local) | set(base)):
             if local.get(rel) == base.get(rel):
+                continue
+            if rel in readonly:
+                ignored.append(rel)  # a product file: propose the change, it does not push
                 continue
             content = (self.root / rel).read_text(encoding="utf-8") if rel in local else None
             changes.append({"path": rel, "base_sha": base.get(rel), "content": content})

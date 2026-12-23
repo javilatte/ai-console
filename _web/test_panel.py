@@ -52,6 +52,7 @@ class Panel(unittest.TestCase):
         git(self.here, "config", "user.name", "t")
         self.saved_root, self.saved_env = server.ROOT, server.GIT_ENV
         server.ROOT = self.here
+        self.saved_layer, server.KNOWLEDGE_LAYER = server.KNOWLEDGE_LAYER, self.here  # no product layer unless a test adds one
         server.GIT_ENV = {**server.GIT_ENV, "GIT_ALLOW_PROTOCOL": "file"}
         self.state = server.SyncState(base / "portal")
         self.state.registry.decide("optimia", "personal")
@@ -59,6 +60,7 @@ class Panel(unittest.TestCase):
 
     def tearDown(self):
         server.ROOT, server.GIT_ENV = self.saved_root, self.saved_env
+        server.KNOWLEDGE_LAYER = self.saved_layer
         self.tmp.cleanup()
 
     def web(self, method, path, body=None, q=None):
@@ -96,6 +98,13 @@ class Panel(unittest.TestCase):
         self.assertTrue(panel["devices"][0]["revoked"])
         self.assertTrue(panel["activity"])  # what each device did is visible
         self.assertEqual(panel["projects"]["personal"], ["optimia"])
+
+    def test_the_owner_downloads_the_client_from_the_panel(self):
+        status, data = self.web("GET", "/api/devices/client")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["name"], "cliente.py")
+        self.assertIn("class Client", data["content"])
+        self.assertEqual(data["sha256"], server.sha(data["content"].encode("utf-8")))
 
     def test_project_registry_is_editable_from_the_panel(self):
         status, data = self.web("POST", "/api/projects/decide", {"slug": "nuevo", "scope": "empresa"})
